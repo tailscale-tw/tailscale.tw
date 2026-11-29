@@ -20,7 +20,7 @@
     "deploy": "astro check && astro build && wrangler deploy"
   },
   "dependencies": {
-    "@cloudflare/nimbus-docs": "^0.18.1",
+    "@cloudflare/nimbus-docs": "^0.20.2",
     "@iconify-json/ph": "^1.2.0",
     "astro": "7.4.1",
     "astro-og-canvas": "^0.13.0",

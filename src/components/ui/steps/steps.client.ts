@@ -9,7 +9,7 @@
 import { mount } from "@cloudflare/nimbus-docs/client";
 
 function initSteps(root: HTMLElement): () => void {
-  const lists = root.querySelectorAll<HTMLOListElement>("ol");
+  const lists = root.querySelectorAll<HTMLOListElement>(":scope > ol");
   if (
     import.meta.env.DEV &&
     lists.length === 0 &&
