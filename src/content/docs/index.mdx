@@ -9,41 +9,61 @@ description: 本站分享搜集了各種 Tailscale 使用心得及小祕技和�
 
 ## 入門
 
+剛接觸 Tailscale 從這裡開始。先搞懂 tailnet、WireGuard 與控制平面的基本觀念，再看 100.x 位址和 NAT 穿透是怎麼回事，接著註冊帳號、裝上第一台裝置，並用方案比較與 CLI 速查表補齊日常需要的知識。
+
 - [入門](/getting-started/)
 
 ## 核心功能
+
+Tailscale 的主要功能逐項教學：用 Serve 與 Funnel 分享服務、Subnet Router 與 Exit Node 做路由、Tailscale SSH 免管金鑰、Taildrop 與 Taildrive 傳檔案，另外還有 MagicDNS、HTTPS 憑證，以及用 Peer Relay 或自架 DERP 優化中繼。
 
 - [核心功能](/features/)
 
 ## 效能調校
 
+連線通了但速度不理想？這裡整理 Subnet Router 與 Exit Node 的調校方式，包含 UDP GRO forwarding、BBR 擁塞控制、用 iperf3 正確量測吞吐量，以及近年 multi-queue 與 netmap caching 帶來的效能提升。
+
 - [效能調校](/performance/)
 
 ## 存取控制與管理
+
+管理 tailnet 裡「誰能連到哪裡」。從 ACL 與 grants 入門，到給伺服器用的 tag 與 auth key、給 CI 與 agent 用的 OAuth client，還有裝置核准、金鑰到期、Tailnet Lock 與跨 tailnet 分享裝置。
 
 - [存取控制與管理](/admin/)
 
 ## AI 與 agent
 
+把 AI agent 關進 tailnet，而不是讓它直接亂跑。說明用 tag 身分、grants 最小權限與 ephemeral 節點限制 agent 的做法，並收錄在家跑 agent、遠端使用本地 LLM、MCP server，以及 Codex Cloud、Cursor 等雲端服務連回 tailnet 的實作。
+
 - [AI 與 agent](/ai/)
 
 ## PVE
+
+Proxmox Virtual Environment 上的 Tailscale 用法：在 PVE 主機安裝並當 Subnet Router、在 LXC 容器中啟用、憑證自動更新，以及讓 Proxmox Backup Server 走 Tailscale 做異地備份。
 
 - [PVE(Proxmox Virtual Environment)](/pve/)
 
 ## Synology
 
+Synology NAS 上的 Tailscale 用法：安裝憑證、DSM 7 的 TUN 與對外連線設定、當 Subnet Router 與 Exit Node，以及 QuickConnect 與 Tailscale 該怎麼選。
+
 - [Synology](/synology/)
 
 ## 各平台
+
+各種系統與裝置的安裝與注意事項：Docker、Linux、macOS、Windows、iOS 與 Android，以及 OpenWrt、華碩路由器、OPNsense、pfSense、UniFi、GL.iNet、QNAP、TrueNAS、Unraid 與 Kubernetes。
 
 - [各平台](/platforms/)
 
 ## 應用情境
 
+把 Tailscale 搭配其他工具解決實際問題：遠端喚醒與遠端桌面、Vaultwarden、Home Assistant、Plex 與 Jellyfin、Immich、Time Machine 與異地備份、NextDNS 與 Pi-hole，還有跟朋友開遊戲私服，以及與 Cloudflare Tunnel 等方案的選擇比較。
+
 - [應用情境](/use-cases/)
 
 ## 疑難排解
+
+連線有問題時的診斷方法：用 `tailscale netcheck` 與 `tailscale ping` 檢查，了解直連與 DERP 中繼的差異，看台灣 ISP 與 NAT 環境下的直連率，並整理 DNS、IP 衝突、防火牆等常見問題。
 
 - [疑難排解](/troubleshooting/)
 
