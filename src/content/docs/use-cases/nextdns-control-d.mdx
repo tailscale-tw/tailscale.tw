@@ -82,6 +82,13 @@ Tailscale 和這兩家都有整合：在 Admin console 設定一次，tailnet �
 
 需要 Tailscale v1.70 以上，以及一個 Control D 的 endpoint（裝置端點）。Control D 目前只會收到裝置的主機名稱。
 
+TailscaleUp 2026 有一場與 Control D 合辦的示範議程，介紹 Control D 的規則架構、在 Admin console 設定整合，以及如何用查詢紀錄與統計掌握 tailnet 的 DNS 活動：
+
+<Embed
+  src="https://www.youtube-nocookie.com/embed/8v2ZsAl5DTQ"
+  title="Control Which Websites Your Tailnet Can Reach"
+/>
+
 ### 加入 global nameserver
 
 1. 在 Control D 的管理頁面找到 endpoint 的 **resolver ID**。
@@ -122,6 +129,28 @@ Tailscale 和這兩家都有整合：在 Admin console 設定一次，tailnet �
 ```
 
 只有 `tag:server` 的裝置用第一個設定檔；兩個 tag 都有的裝置用第二個。`?priority=` 只用來決定優先順序，Tailscale 送給 Control D 之前會拿掉。官方文件只替 Control D 說明了這個寫法。
+
+### 規則架構與白名單模式
+
+在 Control D 裡，規則寫在 **Profile（設定檔）**，再透過綁定的 **Endpoint（解析器端點）** 產生 Resolver ID 套用到 tailnet。每個 Profile 支援三種粒度的規則，由粗到細分別是：
+
+- **Filters**：以分類為單位的封鎖清單（例如廣告與追蹤器、惡意軟體、AI、遊戲等）。
+- **Services**：超過 1,000 個常見服務或應用程式，可以單獨封鎖或放行。例如先用 Filter 封鎖整個 AI 分類，再用 Service 單獨放行 ChatGPT，只允許組織核准的服務。
+- **Custom Rules**：針對個別網域的自訂規則，可設定允許、封鎖或重新導向。
+
+如果想改用**全部封鎖、只開白名單**的模式，可以建立或啟用 **Block All** Profile 擋掉所有 DNS 解析，再放行特定 Services，或在 Custom Rules 直接批次匯入允許的網域清單（以空白或換行分隔）。
+
+### 查詢紀錄、統計與臨時解鎖
+
+在 Control D 的 **Analytics** 頁面可以檢視整個 tailnet 的 DNS 活動：
+
+- **Activity Log**：列出每筆 DNS 查詢的協定、紀錄類型與處理結果（放行、封鎖或錯誤），可依 Endpoint 與個別裝置（Client，顯示 tailnet 主機名稱）篩選，方便排查單一裝置的連線狀況。
+- **Statistics**：彙整一段期間內的查詢趨勢與被封鎖最多的分類（通常以 Ads & Trackers 佔大宗），也可以依 Profile、Endpoint 篩選，並檢視查詢的**來源國家／地區**，用來偵測異常位置或作為合規稽核依據。
+
+網站被誤擋需要解鎖時，有兩種常見做法：
+
+- **暫時關閉規則**：到該 Profile 的 Custom Rules 直接切換開關停用該條規則，不需要刪除（DNS 快取最長約需 2 分鐘清除）。
+- **自訂封鎖頁面的解鎖按鈕**：封鎖頁面預設帶有 **Request Unblock** 按鈕，訊息、圖示與點擊動作都能客製化；進階用法可以讓按鈕呼叫 API 並透過 template variables 帶入被擋網域，做到自助或快速解鎖。
 
 ### 向 Tailscale 購買
 
@@ -185,4 +214,5 @@ tailscale dns query ads.example.com
 - [Enhanced DNS Control and Security: Use NextDNS with Tailscale（官方部落格）](https://tailscale.com/blog/nextdns)
 - [How to Use Tailscale with Control D for Enhanced DNS Protection（官方部落格）](https://tailscale.com/blog/controld)
 - [Tailscale and Control D: DNS filtering for your tailnet（官方部落格）](https://tailscale.com/blog/dns-filtering-by-control-d)
+- [Control Which Websites Your Tailnet Can Reach（TailscaleUp 2026，YouTube）](https://www.youtube.com/watch?v=8v2ZsAl5DTQ)
 - [MagicDNS：用名稱連到 tailnet 裡的裝置](/features/magicdns/)
