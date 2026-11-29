@@ -138,19 +138,19 @@ TailscaleUp 2026 有一場與 Control D 合辦的示範議程，介紹 Control D
 - **Services**：超過 1,000 個常見服務或應用程式，可以單獨封鎖或放行。例如先用 Filter 封鎖整個 AI 分類，再用 Service 單獨放行 ChatGPT，只允許組織核准的服務。
 - **Custom Rules**：針對個別網域的自訂規則，可設定允許、封鎖或重新導向。
 
-如果想改用**全部封鎖、只開白名單**的模式，可以建立或啟用 **Block All** Profile 擋掉所有 DNS 解析，再放行特定 Services，或在 Custom Rules 直接批次匯入允許的網域清單（以空白或換行分隔）。
+如果想改用**全部封鎖、只開白名單**的模式，可以在 **Profile Options** 將 **Default Rule** 設為 **Block** 擋掉所有 DNS 解析，再放行特定 Services，或在 Custom Rules 直接批次匯入允許的網域清單（以空白或換行分隔）。
 
 ### 查詢紀錄、統計與臨時解鎖
 
 在 Control D 的 **Analytics** 頁面可以檢視整個 tailnet 的 DNS 活動：
 
-- **Activity Log**：列出每筆 DNS 查詢的協定、紀錄類型與處理結果（放行、封鎖或錯誤），可依 Endpoint 與個別裝置（Client，顯示 tailnet 主機名稱）篩選，方便排查單一裝置的連線狀況。
+- **Activity Log**：列出每筆 DNS 查詢的協定、紀錄類型與處理結果（放行、封鎖或錯誤），可依 Endpoint 與個別裝置（Client，顯示 tailnet 主機名稱）篩選，方便排查單一裝置的連線狀況。注意 Endpoint 的 **Analytics log level** 必須設為 **Full**，Activity Log 才會記錄查詢。
 - **Statistics**：彙整一段期間內的查詢趨勢與被封鎖最多的分類（通常以 Ads & Trackers 佔大宗），也可以依 Profile、Endpoint 篩選，並檢視查詢的**來源國家／地區**，用來偵測異常位置或作為合規稽核依據。
 
 網站被誤擋需要解鎖時，有兩種常見做法：
 
 - **暫時關閉規則**：到該 Profile 的 Custom Rules 直接切換開關停用該條規則，不需要刪除（DNS 快取最長約需 2 分鐘清除）。
-- **自訂封鎖頁面的解鎖按鈕**：封鎖頁面預設帶有 **Request Unblock** 按鈕，訊息、圖示與點擊動作都能客製化；進階用法可以讓按鈕呼叫 API 並透過 template variables 帶入被擋網域，做到自助或快速解鎖。
+- **自訂封鎖頁面的解鎖按鈕**：封鎖頁面可以選擇顯示 **Request Unblock** 按鈕，訊息、圖示與點擊動作都能客製化；進階用法可以讓按鈕呼叫 API 並透過 `{domain}` 變數帶入被擋網域，做到自助或快速解鎖。
 
 ### 向 Tailscale 購買
 
