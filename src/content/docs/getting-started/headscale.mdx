@@ -1,0 +1,141 @@
+---
+title: Headscale：自架控制平面的代價
+description: Headscale 是 Tailscale 控制伺服器的開源自架實作。說明它和官方控制平面的差別、自架後要自己負擔的維運與升級，以及功能上的缺口，並整理適合與不適合的情境
+sidebar:
+  order: 8
+  label: Headscale
+---
+
+[Headscale](https://headscale.net/) 是 Tailscale 控制伺服器（coordination server）的開源、自架實作。官方 Tailscale 用戶端可以用 `--login-server` 指向它，不再向 Tailscale 的控制平面註冊。
+
+這篇不推廣也不貶抑，只整理：自架控制平面到底要多負擔什麼、哪些功能會不一樣，以及什麼情況值得。
+
+> 本文依 2026 年 11 月 Headscale 官方文件（stable）整理，以 Headscale v0.29.8、Tailscale v1.104 為準。Headscale 的功能與相容性變動很快，這裡沒有實機驗證，行為以官方文件為準；動手前請重新查看[功能頁](https://headscale.net/stable/about/features/)。
+
+## Headscale 是什麼
+
+在 [Tailscale 是什麼](/getting-started/what-is-tailscale/)提到，Tailscale 分成控制平面與資料平面。控制平面交換節點的公開金鑰與端點、分配 IP、發放 DNS 與路由設定、套用存取控制政策；實際的應用程式封包則在節點之間以 WireGuard 傳送。
+
+Headscale 取代的只有控制平面這一塊。用戶端仍是官方的 Tailscale 用戶端，資料平面也沒變：節點照樣嘗試 [NAT 穿透](/getting-started/nat-traversal/)直連，不行才走 DERP 中繼。
+
+官方 FAQ 明確說明了它的定位：給自架玩家與愛好者的開源伺服器，用於專案與實驗環境，範圍刻意收窄，**只有單一 tailnet**，適合個人或小型開源組織。它不是 Tailscale 的商業替代品，也不是 Tailscale Inc. 的產品。
+
+## 和官方控制平面的差別
+
+| 項目         | Tailscale 官方                              | Headscale                                    |
+| ------------ | ------------------------------------------- | -------------------------------------------- |
+| 誰維運控制面 | Tailscale                                   | 你自己                                       |
+| tailnet 數量 | 每個帳號／組織各自一個                      | 單一 tailnet                                 |
+| 身分驗證     | 各家身分提供者（IdP）                       | 網頁驗證、預先授權金鑰（pre-auth key）、OIDC |
+| 用戶端       | 官方用戶端                                  | 官方用戶端，登入前要改設定伺服器網址         |
+| DERP         | 官方 DERP 加自訂                            | 內建 DERP 或自訂 DERP                        |
+| 費用         | 見[方案與限制比較](/getting-started/plans/) | 軟體免費，但要有伺服器、網域與你的時間       |
+| 功能         | 依方案持續增加                              | 逆向實作，只有部分功能，見下節               |
+
+### 用戶端怎麼連過去
+
+官方用戶端本來就支援自訂控制伺服器，只是各平台設定入口不同。以 CLI 為例：
+
+```sh
+tailscale login --login-server https://headscale.example.com
+```
+
+iOS、macOS GUI 與 Android 要從隱藏的選單設定，tvOS 則要在系統設定裡填寫，而且官方文件特別提醒 **tvOS 在設定好網址前不要先登入**。Windows 要先用上面的指令。這些細節以 Headscale 的[各平台連線說明](https://headscale.net/stable/usage/connect/apple/)為準。
+
+## 功能：支援什麼、缺什麼
+
+依官方功能頁，Headscale 目前支援的範圍已經相當廣，包含：
+
+- 節點註冊（網頁驗證、預先授權金鑰）、OIDC 單一登入。
+- MagicDNS、split DNS、搜尋網域，以及 Headscale 專屬的額外 DNS 記錄。
+- 標籤（tag）、[Subnet Router](/features/subnet-router/)、[Exit Node](/features/exit-node/)、自動核准路由。
+- [Taildrop](/features/taildrop/)、[Taildrive](/features/taildrive/)、[Tailscale SSH](/features/tailscale-ssh/)。
+- 內建 DERP 伺服器、[Peer Relay](/features/peer-relay/)。
+- [ACL 與 Grants](/admin/acl-grants/)（`tests` 與 `sshTests` 也有支援），以及部分 autogroup。
+
+官方功能頁列為**尚未支援**的有：
+
+- [Funnel](/features/funnel/)
+- [Serve](/features/serve/)
+- 網路流量記錄（network flow logs）
+
+另外在對應文件中的限制還包括：
+
+- **OIDC 群組不能用在政策規則裡**；OIDC 提供的使用者名稱還有格式限制（至少兩個字元、以字母開頭等）。
+- 政策不支援裝置狀態（device posture）與 IP set，autogroup 也只有一部分。
+- 沒有官方控制台。Headscale 本身以 CLI 管理（也有 gRPC 介面），網頁介面屬於社群專案。
+
+功能頁沒有列出的東西，不代表不支援，也不代表支援。像[企業級的 SSH 工作階段錄影](/features/ssh-session-recording/)、[Tailscale PAM](/features/tailscale-pam/) 這類依賴官方服務的功能，要自行確認；本文沒有逐項驗證。
+
+## 自架要負擔的事
+
+### 維運
+
+- **一台有公開 IP 的伺服器**。官方需求頁建議有公開 IPv4 與 IPv6，並以 HTTPS 提供服務；用戶端在某些情況會假設 HTTPS 在 443，官方建議正式環境一律用 443。
+- **憑證**：內建 Let's Encrypt 用戶端（需要 TCP 80，HTTP-01 驗證），或自己放在反向代理後面。
+- **連接埠**：TCP 443；如果啟用內建 DERP，還要 UDP 3478（STUN）；若要用 gRPC 遠端控制，還有 TCP 50443。
+- **備份**：設定檔、資料目錄（私鑰、政策、SQLite 資料庫）都要自己備份。
+- **可用性**：控制伺服器掛掉時，已經建立的點對點連線通常還能繼續，但新節點無法註冊、設定與金鑰更新也送不出去。這是控制平面架構的推論，不是 Headscale 文件的明文保證，請自行測試。
+
+### 升級相容性
+
+這是最容易被低估的成本：
+
+- Headscale 的升級**不能跳過次要版本**。官方的更新路徑要求一個穩定版接一個穩定版，例如 0.26 → 0.27 → 0.28，而且每一步都要用最新的修補版。
+- 每次升級前要讀發行說明裡的破壞性變更與版本專屬的升級步驟，備份資料庫，再比對設定檔。
+- 官方目標是支援「最近 10 個」Tailscale 用戶端版本。用戶端若升得比 Headscale 快，可能碰到還沒支援的新行為；這也代表**你不能無限期不升級**。
+- 還沒到 1.0（目前是 0.x），版本之間的行為可能改變。
+
+### 擴充性
+
+官方 FAQ 說得很直白：效能不是 Headscale 的開發重點，目標使用者是裝置不多的人。控制伺服器會為每個節點計算「整個網路的地圖」，網路有變動就要重算並送給每個節點；節點多而且常常移動（例如手機在家與公司之間切換）時，CPU 用量會一直很高，最糟的情況下節點永遠追不上最新狀態。
+
+官方預期在變動少的情況下能處理數百台裝置，但沒有給保證。資料庫推薦 SQLite；PostgreSQL 仍支援，但處於維護模式。
+
+### 其他限制
+
+- **不建議把 Headscale 跑在同一個 tailnet 裡的機器上**：官方文件指出，這可能讓 subnet router、中繼節點與 MagicDNS 出問題。
+- **Docker 與反向代理**：Headscale 官方提供容器映像，但**不官方支援**用 Docker 部署，反向代理的問題也沒有官方經驗，需要靠社群。
+- **支援管道**：專案採「受認可的貢獻」模式，維護者有正職工作；問題主要在 GitHub 與 Discord 解決，沒有 SLA。
+
+## 適合與不適合
+
+**可能適合：**
+
+- 想了解 Tailscale 控制平面怎麼運作的實驗與學習環境。
+- 單一使用者或小團隊，裝置數量有限，並希望控制資料留在自己手上。
+- 有明確的「不能讓第三方控制平面知道節點資訊」需求，而且有人願意長期維運。
+- 已經在自架其他基礎設施，多一個服務的邊際成本很低。
+
+**可能不適合：**
+
+- 想省錢。個人用途 Tailscale 已有[免費的 Personal 方案](/getting-started/plans/)，而 Headscale 要自己出伺服器和時間。
+- 需要 Funnel、Serve、網路流量記錄、裝置狀態檢查，或其他依賴官方服務的功能。
+- 需要多個 tailnet、正式的企業支援、稽核與合規保證。
+- 沒有人能長期追發行版與處理升級。
+- 只想「少一點對 Tailscale 的信任」：節點之間的流量本來就是端對端加密，控制平面看不到明文；Headscale 改變的是誰持有金鑰交換與政策，不是資料有沒有加密。要降低對控制平面的信任，官方另有 Tailnet Lock，見 [Tailnet Lock（官方）](https://tailscale.com/docs/features/tailnet-lock)；Headscale 功能頁沒有列出這項，是否支援請自行確認。
+
+## 要不要開始
+
+先問自己三個問題：
+
+1. 我要的是 Headscale 目前**已經支援**的功能嗎？對照功能頁逐項檢查，特別是 Funnel／Serve 與政策中的 OIDC 群組。
+2. 誰負責升級？我是否願意每個次要版本都照官方路徑升一次？
+3. 控制伺服器停機半天，我能接受嗎？
+
+三個問題都能回答，再開始。若只是想試試，也可以用 Docker 或 VM 開一個測試用實例，不要一開始就把所有裝置搬過去。
+
+## 參考資料
+
+- [Headscale 官方文件](https://headscale.net/stable/)
+- [Features（功能與相容性）](https://headscale.net/stable/about/features/)
+- [FAQ（設計目標、擴充性、升級路徑）](https://headscale.net/stable/about/faq/)
+- [Requirements（需求與連接埠）](https://headscale.net/stable/setup/requirements/)
+- [Upgrade（升級）](https://headscale.net/stable/setup/upgrade/)
+- [Client and operating system support](https://headscale.net/stable/about/clients/)
+- [OpenID Connect 與限制](https://headscale.net/stable/ref/oidc/)
+- [Policy 與限制](https://headscale.net/stable/ref/policy/)
+- [juanfont/headscale](https://github.com/juanfont/headscale)
+- [Control and data planes（Tailscale 官方）](https://tailscale.com/docs/concepts/control-data-planes)
+- [Tailscale 是什麼：tailnet、WireGuard 與控制平面的基本觀念](/getting-started/what-is-tailscale/)
+- [自架 DERP 伺服器：在台灣架一台自己的中繼](/features/custom-derp/)
