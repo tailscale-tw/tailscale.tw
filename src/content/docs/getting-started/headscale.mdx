@@ -18,19 +18,21 @@ sidebar:
 
 Headscale 取代的只有控制平面這一塊。用戶端仍是官方的 Tailscale 用戶端，資料平面也沒變：節點照樣嘗試 [NAT 穿透](/getting-started/nat-traversal/)直連，不行才走 DERP 中繼。
 
-官方 FAQ 明確說明了它的定位：給自架玩家與愛好者的開源伺服器，用於專案與實驗環境，範圍刻意收窄，**只有單一 tailnet**，適合個人或小型開源組織。它不是 Tailscale 的商業替代品，也不是 Tailscale Inc. 的產品。
+要注意的是，Headscale 範例設定的 `derp.urls` 預設指向 `https://controlplane.tailscale.com/derpmap/default`，也就是 Tailscale 官方的 DERP map。沒有改的話，節點需要中繼時仍會使用官方的 DERP 伺服器（流量是端對端加密的），並不是自架後就完全脫離 Tailscale 的基礎設施。要自己中繼，可以啟用 Headscale 內建的 DERP，或照[自架 DERP 伺服器](/features/custom-derp/)的做法另外架設。
+
+官方 FAQ 明確說明了它的定位：給自架玩家與愛好者的開源伺服器，用於專案與實驗環境，範圍刻意收窄，**只有單一 tailnet**，適合個人或小型開源組織。官方 FAQ 也說它不是企業軟體、效能不是開發重點，但不阻止人們在商業環境使用。
 
 ## 和官方控制平面的差別
 
-| 項目         | Tailscale 官方                              | Headscale                                    |
-| ------------ | ------------------------------------------- | -------------------------------------------- |
-| 誰維運控制面 | Tailscale                                   | 你自己                                       |
-| tailnet 數量 | 每個帳號／組織各自一個                      | 單一 tailnet                                 |
-| 身分驗證     | 各家身分提供者（IdP）                       | 網頁驗證、預先授權金鑰（pre-auth key）、OIDC |
-| 用戶端       | 官方用戶端                                  | 官方用戶端，登入前要改設定伺服器網址         |
-| DERP         | 官方 DERP 加自訂                            | 內建 DERP 或自訂 DERP                        |
-| 費用         | 見[方案與限制比較](/getting-started/plans/) | 軟體免費，但要有伺服器、網域與你的時間       |
-| 功能         | 依方案持續增加                              | 逆向實作，只有部分功能，見下節               |
+| 項目         | Tailscale 官方                              | Headscale                                          |
+| ------------ | ------------------------------------------- | -------------------------------------------------- |
+| 誰維運控制面 | Tailscale                                   | 你自己                                             |
+| tailnet 數量 | 每個帳號／組織各自一個                      | 單一 tailnet                                       |
+| 身分驗證     | 各家身分提供者（IdP）                       | 網頁驗證、預先授權金鑰（pre-auth key）、OIDC       |
+| 用戶端       | 官方用戶端                                  | 官方用戶端，登入前要改設定伺服器網址               |
+| DERP         | 官方 DERP 加自訂                            | 預設沿用官方 DERP map，可改用內建 DERP 或自訂 DERP |
+| 費用         | 見[方案與限制比較](/getting-started/plans/) | 軟體免費，但要有伺服器、網域與你的時間             |
+| 功能         | 依方案持續增加                              | 逆向實作，只有部分功能，見下節                     |
 
 ### 用戶端怎麼連過去
 
@@ -40,7 +42,7 @@ Headscale 取代的只有控制平面這一塊。用戶端仍是官方的 Tailsc
 tailscale login --login-server https://headscale.example.com
 ```
 
-iOS、macOS GUI 與 Android 要從隱藏的選單設定，tvOS 則要在系統設定裡填寫，而且官方文件特別提醒 **tvOS 在設定好網址前不要先登入**。Windows 要先用上面的指令。這些細節以 Headscale 的[各平台連線說明](https://headscale.net/stable/usage/connect/apple/)為準。
+各平台入口不同：iOS 與 Android 在登入選單裡選自訂（alternate）伺服器；macOS GUI 要先按住 Option 點選選單列圖示，再從 Debug 選單新增帳號；tvOS 則要在系統設定裡填寫，官方文件特別提醒 **tvOS 在設定好網址前不要先登入**；Windows 用上面的指令。這些細節以 Headscale 的[各平台連線說明](https://headscale.net/stable/usage/connect/apple/)為準。
 
 ## 功能：支援什麼、缺什麼
 
@@ -65,14 +67,21 @@ iOS、macOS GUI 與 Android 要從隱藏的選單設定，tvOS 則要在系統�
 - 政策不支援裝置狀態（device posture）與 IP set，autogroup 也只有一部分。
 - 沒有官方控制台。Headscale 本身以 CLI 管理（也有 gRPC 介面），網頁介面屬於社群專案。
 
-功能頁沒有列出的東西，不代表不支援，也不代表支援。像[企業級的 SSH 工作階段錄影](/features/ssh-session-recording/)、[Tailscale PAM](/features/tailscale-pam/) 這類依賴官方服務的功能，要自行確認；本文沒有逐項驗證。
+功能頁沒有列出的東西，不代表支援。以下是我另外查 Headscale GitHub issue 的結果（2026 年 11 月，狀態會變）：
+
+- **Tailnet Lock**：[#1307](https://github.com/juanfont/headscale/issues/1307) 是 open 的功能請求，目前看不到支援。
+- **SSH 工作階段錄影**：[#1793](https://github.com/juanfont/headscale/issues/1793) open，見 [SSH session recording](/features/ssh-session-recording/)。
+- **`tailscale cert` 與 [HTTPS 憑證](/features/https-certificates/)**：相關的 [#2137](https://github.com/juanfont/headscale/issues/2137) 已關閉，但 Serve 與 Funnel 在功能頁仍列為未支援，實際行為請自行測試。
+- **[Tailscale PAM](/features/tailscale-pam/)**：找不到相關 issue，官方文件也沒有說明，視為未知。
+- **跨 tailnet 分享**（[分享](/admin/sharing/)）：Headscale 只有單一 tailnet，這類以 tailnet 為單位的分享對應不上。
+- **[Mullvad exit node](/features/mullvad-exit-node/)**：這是綁在 Tailscale 帳務的附加服務，自架控制平面不適用。
 
 ## 自架要負擔的事
 
 ### 維運
 
 - **一台有公開 IP 的伺服器**。官方需求頁建議有公開 IPv4 與 IPv6，並以 HTTPS 提供服務；用戶端在某些情況會假設 HTTPS 在 443，官方建議正式環境一律用 443。
-- **憑證**：內建 Let's Encrypt 用戶端（需要 TCP 80，HTTP-01 驗證），或自己放在反向代理後面。
+- **憑證**：內建 Let's Encrypt 用戶端（預設 HTTP-01，需要 TCP 80），或用 `tls_cert_path` 與 `tls_key_path` 自行提供憑證檔（要包含完整憑證鏈，否則 Android 用戶端會拒絕）。
 - **連接埠**：TCP 443；如果啟用內建 DERP，還要 UDP 3478（STUN）；若要用 gRPC 遠端控制，還有 TCP 50443。
 - **備份**：設定檔、資料目錄（私鑰、政策、SQLite 資料庫）都要自己備份。
 - **可用性**：控制伺服器掛掉時，已經建立的點對點連線通常還能繼續，但新節點無法註冊、設定與金鑰更新也送不出去。這是控制平面架構的推論，不是 Headscale 文件的明文保證，請自行測試。
@@ -113,7 +122,7 @@ iOS、macOS GUI 與 Android 要從隱藏的選單設定，tvOS 則要在系統�
 - 需要 Funnel、Serve、網路流量記錄、裝置狀態檢查，或其他依賴官方服務的功能。
 - 需要多個 tailnet、正式的企業支援、稽核與合規保證。
 - 沒有人能長期追發行版與處理升級。
-- 只想「少一點對 Tailscale 的信任」：節點之間的流量本來就是端對端加密，控制平面看不到明文；Headscale 改變的是誰持有金鑰交換與政策，不是資料有沒有加密。要降低對控制平面的信任，官方另有 Tailnet Lock，見 [Tailnet Lock（官方）](https://tailscale.com/docs/features/tailnet-lock)；Headscale 功能頁沒有列出這項，是否支援請自行確認。
+- 只想「少一點對 Tailscale 的信任」：節點之間的流量本來就是端對端加密，控制平面看不到明文；Headscale 改變的是誰持有金鑰交換與政策，不是資料有沒有加密。要降低對控制平面的信任，官方另有 Tailnet Lock，見 [Tailnet Lock（官方）](https://tailscale.com/docs/features/tailnet-lock)；Headscale 目前沒有這項功能（上節的 issue #1307）。
 
 ## 要不要開始
 
@@ -123,7 +132,7 @@ iOS、macOS GUI 與 Android 要從隱藏的選單設定，tvOS 則要在系統�
 2. 誰負責升級？我是否願意每個次要版本都照官方路徑升一次？
 3. 控制伺服器停機半天，我能接受嗎？
 
-三個問題都能回答，再開始。若只是想試試，也可以用 Docker 或 VM 開一個測試用實例，不要一開始就把所有裝置搬過去。
+三個問題都能回答，再開始。若只是想試試，也可以先用一台 VM 開一個測試用實例，不要一開始就把所有裝置搬過去。
 
 ## 參考資料
 
