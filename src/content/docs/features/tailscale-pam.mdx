@@ -51,7 +51,7 @@ PAM 不取代 ACL：先由 grant 決定這個人看不看得到這個服務，�
 
 ## 核心元件
 
-- **Services**：要對外提供的資源。官方列出的類型有 SSH、HTTP/HTTPS、資料庫（MySQL、PostgreSQL、MongoDB、Microsoft SQL Server、Amazon RDS、Google Cloud SQL、Elasticsearch、Snowflake）、Kubernetes、RDP、VNC，以及任意 TCP 埠。
+- **Services**：要對外提供的資源。官方列出的類型有 SSH、HTTP/HTTPS、資料庫（MySQL、PostgreSQL、MongoDB、Microsoft SQL Server、Amazon RDS、Google Cloud SQL、Elasticsearch、Snowflake）、Kubernetes、Amazon S3、RDP、VNC，以及任意 TCP 埠。
 - **Connectors**：部署在內網的身分感知應用代理，類似 [Subnet Router](/features/subnet-router/) 的角色。它終止 session、即時評估政策、代為注入上游憑證、錄製 session，再轉送到資源。用戶端與 connector 之間是端到端加密，PAM 本身看不到流量內容。
 - **Policies**：寫在 tailnet policy file 的 grant，**預設拒絕**，要明確授權。
 - **Sessions**：每次連線的紀錄與錄影，在 Admin console 檢視。
@@ -59,7 +59,7 @@ PAM 不取代 ACL：先由 grant 決定這個人看不看得到這個服務，�
 
 ### connector 模式：資源端不用裝 agent
 
-很多 PAM 產品要在每台資源上裝 agent。Tailscale PAM 是**connector 模式**：只要在資源附近（例如每個 VPC 或機房）部署少數幾個 connector，一個 connector 就能代理上百上千個資源，資源本身不必改動。要高可用就部署兩個以上、能各自連到同一服務的 connector，用戶端會選連線最穩定的那一個。
+很多 PAM 產品要在每台資源上裝 agent。Tailscale PAM 是 **connector 模式**：只要在資源附近（例如每個 VPC 或機房）部署少數幾個 connector，一個 connector 就能代理上百上千個資源，資源本身不必改動。要高可用就部署兩個以上、能各自連到同一服務的 connector，用戶端會選連線最穩定的那一個。
 
 ## 啟用與安裝
 
@@ -67,14 +67,16 @@ PAM 不取代 ACL：先由 grant 決定這個人看不看得到這個服務，�
 
 ### 1. 啟用 PAM
 
-1. 到 Admin console 的 [PAM 設定頁](https://login.tailscale.com/admin/settings/pam)，按 **Enable**。
-2. 啟用後 Tailscale 會自動在 policy file 加入一些東西：
-   - `tag:border0-managed` 標籤（擁有者為 `autogroup:admin`）。
-   - 一條 `autoApprovers` 規則，讓帶這個標籤的 connector 自動核准 PAM service。
-   - 一條初始的 PAM grant，讓 `autogroup:admin` 能存取帶這個標籤的 PAM service。
-   - 一組用於 PAM 與 API 整合的 OIDC trust credential。
+1. 到 Admin console 的 [PAM 設定頁](https://console.tailscale.com/admin/settings/pam)，按 **Enable**。
+2. 啟用後 Tailscale 會自動建立幾樣東西：
+   - policy file 裡的 `tag:border0-managed` 標籤（擁有者為 `autogroup:admin`）。
+   - policy file 裡的一條 `autoApprovers` 規則，讓帶這個標籤的 connector 自動核准 PAM service。
+   - policy file 裡一條**初始的 PAM grant**，讓 `autogroup:admin` 能存取帶這個標籤的 PAM service。
+   - 一組用於 PAM 與 API 整合的 OIDC trust credential，帶有同一個標籤。它不在 policy file 裡，而是在 Admin console 的 **Settings → Trust credentials**。
 
-**不要移除或修改這些項目**，否則 PAM 的部分功能會失效。
+**不要移除或修改** `tag:border0-managed`、`autoApprovers` 規則與 OIDC trust credential，否則 PAM 的部分功能會失效。
+
+初始的 PAM grant 則可以**依需求客製**，而且建議收窄。因為 grant 是累加的（見下文），這條寬鬆的初始 grant 會讓你另外替 `autogroup:admin` 寫的限縮規則，或 `max_session_duration_seconds` 之類的限制，被它蓋過而無效。正式使用前先把它改成你要的範圍。
 
 ### 2. 安裝 connector
 
@@ -94,7 +96,11 @@ journalctl -fu tailzero
 # 版本與升級
 tailzero version
 sudo tailzero version upgrade
+# 升級只會換掉執行檔，要重啟服務新版本才會生效
+sudo systemctl restart tailzero
 ```
+
+macOS 沒有 `systemctl`，升級後改用 `launchctl` 重新載入（`unload` 再 `load` `/Library/LaunchDaemons/tailzero.plist`）。
 
 connector 預設會啟用內建 SSH server（只聽 Tailscale 介面，不占用 22 埠）。
 
@@ -177,7 +183,7 @@ PAM 對 HTTP 服務還有個好用的功能：connector 轉送請求時會加上
 - 建立 service 時選 HTTP（Web App）；connector 負責終止 TLS，再用 HTTP 或 HTTPS 轉給上游。
 - grant 的 `ip` 寫 `tcp:443`（connector 處理 TLS），`app` 帶 `tailscale.com/cap/pam` 的 `"http": {}`。
 - 身分標頭有 `X-Auth-Email`、`X-Auth-Name`、`X-Auth-Subject`、`X-Auth-Userid`、`X-Auth-Username` 等。
-- **務必驗證簽章**：請求還會帶 `X-Auth-Sig`（連同 `X-Auth-Kid`、`X-Auth-Timestamp`、`X-Auth-Request-Id`），是 Ed25519 簽章，涵蓋 HTTP method、path、query 與身分標頭。如果有人能繞過 PAM 直連你的網站，自己塞一個 `X-Auth-Email` 就能冒充別人，所以做權限判斷的應用程式要用 `X-Auth-Kid` 找公鑰驗證，再信任標頭。
+- **務必驗證簽章**：請求還會帶 `X-Auth-Sig`（連同 `X-Auth-Kid`、`X-Auth-Timestamp`、`X-Auth-Request-Id`），是 Ed25519 簽章，涵蓋 HTTP method、path、query 與身分標頭。如果有人能繞過 PAM 直連你的網站，自己塞一個 `X-Auth-Email` 就能冒充別人，所以做權限判斷的應用程式要用 `X-Auth-Kid` 找對應的公鑰驗證，再信任標頭。公鑰在 `https://signing.border0.io/keys`，官方在 [borderzero/examples](https://github.com/borderzero/examples/tree/main/httpsig) 有 Go 與 PHP 的驗證範例。
 - 影片提到 beta 期間 Host header 要設成「服務名稱-tailnet 名稱.border0.io」，因為服務目前走 Border0 的邊緣代理，預計正式推出前會改；我在官方 HTTP service 文件沒有看到這條規則，實際設定請查最新文件。
 - 範例程式與更多情境在 [tailscale-dev/pam-recipes](https://github.com/tailscale-dev/pam-recipes)：AWS（RDS 與 S3）、內部網站與身分標頭、SSH 搭配裝置狀態（device posture）。
 
