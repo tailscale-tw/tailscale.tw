@@ -157,6 +157,9 @@
   --nb-shadow-sm: none;
   --nb-shadow: none;
   --nb-shadow-lg: none;
+
+  /* Header 高度（h-14 + 1px 底線）：側欄與 TOC 軌道的定位基準 */
+  --nb-header-height: calc(3.5rem + 1px);
 }
 
 /* Wider content area on large displays (e.g. MacBook Pro 16″) */

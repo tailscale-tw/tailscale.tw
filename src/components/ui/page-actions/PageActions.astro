@@ -32,7 +32,8 @@ const formattedDate = lastUpdated
 ---
 
 {(markdownUrl || lastUpdated) && (
-  <div
+  <nav
+    aria-label="Page actions"
     data-nb-page-actions
     data-pagefind-ignore
     data-md-url={resolvedMarkdownUrl}
@@ -89,7 +90,7 @@ const formattedDate = lastUpdated
         </a>
       </>
     )}
-  </div>
+  </nav>
 )}
 
 <script>

@@ -95,6 +95,16 @@ const resolvedMarkdownUrl =
         const applyTheme = () => {
           const root = document.documentElement;
           const mode = resolveMode();
+          const switching =
+            root.style.colorScheme !== "" && root.style.colorScheme !== mode;
+          // Switching modes draws this frame with transitions off, so controls
+          // with colour transitions don't fade behind the page.
+          const still = switching ? document.createElement("style") : null;
+          if (still) {
+            still.textContent =
+              "*,*::before,*::after{transition:none!important}";
+            document.head.appendChild(still);
+          }
           if (mode === "dark") root.setAttribute("data-mode", "dark");
           else root.removeAttribute("data-mode");
           root.style.colorScheme = mode;
@@ -102,6 +112,11 @@ const resolvedMarkdownUrl =
             b.setAttribute("data-nb-state", mode);
             b.setAttribute("aria-pressed", String(mode === "dark"));
           });
+          // Two frames: the next one is drawn with transitions off.
+          if (still)
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => still.remove())
+            );
         };
 
         applyTheme();

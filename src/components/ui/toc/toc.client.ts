@@ -170,7 +170,9 @@ function initToc(root: HTMLElement): () => void {
       setActive(pinnedIndex);
       return;
     }
-    setActive(atBottom ? links.length - 1 : observedIndex);
+    // At the bottom, the last heading on the page, not the last link: a link
+    // whose heading has no target can't be the one being read.
+    setActive(atBottom ? observed.at(-1)!.index : observedIndex);
   }
 
   // rootMargin collapses the root to the top band; deepest in-band heading wins.

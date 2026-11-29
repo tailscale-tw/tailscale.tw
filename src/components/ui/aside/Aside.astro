@@ -36,11 +36,14 @@ const config: Record<string, { label: string; color: string; tint: string }> = {
 
 const c = config[type] ?? config.note;
 const displayTitle = title ?? c.label;
+// A custom title still says what kind of aside it is: "Caution: Heads up".
+const typed = (name: string) =>
+  name === c.label ? name : `${c.label}: ${name}`;
 ---
 
 <aside
   role="note"
-  aria-label={displayTitle}
+  aria-label={typed(displayTitle)}
   class={cn(
     "aside-card flex items-start gap-3 rounded-lg px-4 py-3 my-4",
     className

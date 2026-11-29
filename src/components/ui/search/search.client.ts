@@ -56,6 +56,9 @@ export function initSearch(config: SearchConfig): SearchInstance {
   function clearResults(): void {
     for (const result of resultsContainer.querySelectorAll("[role='option']"))
       result.remove();
+    activeIndex = -1;
+    // Hidden while it has no options: an empty listbox is invalid.
+    resultsContainer.hidden = true;
     input.setAttribute("aria-expanded", "false");
     input.removeAttribute("aria-activedescendant");
   }
@@ -160,6 +163,7 @@ export function initSearch(config: SearchConfig): SearchInstance {
       input.setAttribute("aria-expanded", "true");
       for (const result of results)
         resultsContainer.appendChild(buildResult(result));
+      resultsContainer.hidden = false;
     } catch {
       if (signal.aborted) return;
       clearResults();
@@ -191,10 +195,11 @@ export function initSearch(config: SearchConfig): SearchInstance {
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       updateActive(activeIndex - 1);
-    } else if (event.key === "Home") {
+    } else if (event.key === "Home" && activeIndex >= 0) {
+      // Only while an option is active; otherwise Home and End move the caret.
       event.preventDefault();
       updateActive(0);
-    } else if (event.key === "End") {
+    } else if (event.key === "End" && activeIndex >= 0) {
       event.preventDefault();
       updateActive(options.length - 1);
     } else if (event.key === "Enter" && activeIndex >= 0) {
