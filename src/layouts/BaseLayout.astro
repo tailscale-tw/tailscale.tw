@@ -13,10 +13,14 @@ import Footer from "@/components/Footer.astro";
 import { SearchDialog } from "@/components/ui/search";
 import NimbusHead from "@cloudflare/nimbus-docs/components/NimbusHead.astro";
 import WebMCP from "@/components/WebMCP.astro";
-import { buildBreadcrumbJsonLd } from "@/lib/structured-data";
+import { buildPageJsonLd } from "@/lib/structured-data";
 import type { BasePageProps, Breadcrumb } from "@cloudflare/nimbus-docs/types";
 
-type Props = BasePageProps & { breadcrumbs?: Breadcrumb[] };
+type Props = BasePageProps & {
+  breadcrumbs?: Breadcrumb[];
+  datePublished?: Date;
+  isArticle?: boolean;
+};
 
 const {
   title,
@@ -25,6 +29,8 @@ const {
   markdownUrl,
   socialImage,
   lastUpdated,
+  datePublished,
+  isArticle = false,
   head: pageHead = [],
   collection,
   entryId,
@@ -69,11 +75,31 @@ const routeKey = (path: string) => path.replace(/\/+$/, "") || "/";
 const isHomePage =
   routeKey(Astro.url.pathname) === routeKey(withBase("/", baseUrl));
 const socialImageAlt = !isHomePage && socialImage ? title : undefined;
-const breadcrumbJsonLd = buildBreadcrumbJsonLd(
+const barePath = Astro.url.pathname
+  .replace(/(?:\/index)?\.html$/, "")
+  .replace(/\/+$/, "");
+const pagePath = barePath === "" ? "/" : `${barePath}/`;
+const canonical = Astro.site ? new URL(pagePath, Astro.site).href : null;
+const resolvedImageUrl =
+  socialImage && Astro.site
+    ? new URL(withBase(socialImage, baseUrl), Astro.site).href
+    : null;
+const pageJsonLd = buildPageJsonLd({
+  site: Astro.site,
+  baseUrl,
+  siteTitle: config.title,
+  siteGithub: config.github,
+  lang,
+  canonical,
+  isHomePage,
+  isArticle,
+  title,
+  description: description ?? config.description,
+  imageUrl: resolvedImageUrl,
+  datePublished,
+  dateModified: lastUpdated,
   breadcrumbs,
-  Astro.site,
-  baseUrl
-);
+});
 ---
 
 <!doctype html>
@@ -166,11 +192,11 @@ const breadcrumbJsonLd = buildBreadcrumbJsonLd(
       apiVersion={apiVersion}
       coordinate={coordinate}
     />
-    {breadcrumbJsonLd && (
+    {pageJsonLd && (
       <script
         is:inline
         type="application/ld+json"
-        set:html={JSON.stringify(breadcrumbJsonLd).replaceAll("<", "\\u003c")}
+        set:html={JSON.stringify(pageJsonLd).replaceAll("<", "\\u003c")}
       />
     )}
     <ClientRouter />

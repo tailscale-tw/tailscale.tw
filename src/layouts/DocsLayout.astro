@@ -22,7 +22,11 @@ import {
   withBase,
 } from "@cloudflare/nimbus-docs/runtime";
 
-type Props = DocsPageProps & { audience?: "human" };
+type Props = DocsPageProps & {
+  audience?: "human";
+  datePublished?: Date;
+  isArticle?: boolean;
+};
 
 const {
   title,
@@ -39,6 +43,8 @@ const {
   markdownUrl,
   socialImage,
   lastUpdated,
+  datePublished,
+  isArticle,
   editUrl,
   draft,
   audience,
@@ -110,6 +116,8 @@ const hasPagination = Astro.slots.has("pagination");
   markdownUrl={markdownUrl}
   socialImage={socialImage}
   lastUpdated={lastUpdated}
+  datePublished={datePublished}
+  isArticle={isArticle}
   head={head}
   collection={collection}
   entryId={entryId}
