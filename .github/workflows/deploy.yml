@@ -30,6 +30,9 @@ jobs:
       - name: "📝 AutoCorrect (CJK spacing)"
         run: bun run lint:text
 
+      - name: "📏 Check descriptions"
+        run: bun run lint:descriptions
+
       - name: "🔎 Lint code"
         run: bun run lint
 

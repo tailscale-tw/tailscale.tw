@@ -1,6 +1,6 @@
 ---
 title: Cursor 連進 tailnet：Rollouts 的 MCP 私有連線，與 Cloud Agents 的 userspace 做法
-description: Cursor 有兩種方式碰到 tailnet 內的東西：Rollouts 的 Tailscale 整合（tag 加 OAuth client，連只在 tailnet 內的 https MCP server），以及在 Cloud Agents 環境裡自己跑 Tailscale userspace networking。說明設定步驟、ephemeral 裝置的運作、最小權限規則、疑難排解與兩條路的取捨
+description: 整理 Cursor 連進 tailnet 的兩種做法：Rollouts 整合連私有 MCP server，以及 Cloud Agents 跑 userspace networking，含最小權限 grants 與取捨。
 sidebar:
   order: 12
   label: Cursor 連進 tailnet
