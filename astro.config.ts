@@ -12,7 +12,7 @@ const nimbusConfig = defineNimbusConfig({
   site: "https://tailscale.tw",
   title: "tailscale.tw 社群筆記",
   description:
-    "分享 Tailscale 在 PVE 與 Synology 上的使用心得、小祕技與安裝教學。",
+    "台灣正體中文的非官方 Tailscale 社群實作筆記，涵蓋入門、核心功能、效能調校、存取控制、AI 與 agent、PVE、Synology、各平台安裝與台灣 ISP 疑難排解。",
   locale: "zh-TW",
   github: "https://github.com/tailscale-tw/tailscale.tw",
   editPattern: "https://github.com/tailscale-tw/tailscale.tw/edit/main/{path}",
