@@ -8,7 +8,7 @@ sidebar:
 
 Tailscale 的裝置沒辦法直連、也沒有可用的 [Peer Relay](/features/peer-relay/) 時，流量會經過官方的 DERP 伺服器轉送。台灣沒有官方的 DERP 區域，台灣的裝置通常選香港（`hkg`）或東京（`tok`），兩台台灣的裝置走 DERP 時，封包也要出國繞一圈。
 
-Tailscale 允許自己架 DERP 伺服器（`derper`），加到 tailnet 的 DERP 清單裡。這篇說明什麼時候值得這麼做，以及怎麼架設。
+Tailscale 允許自己架 DERP 伺服器（`derper`），加到 tailnet 的 DERP 清單裡。這篇說明什麼時候值得這麼做，以及怎麼架設。若連控制平面也自架（Headscale），預設仍沿用官方 DERP map，見 [Headscale：自架控制平面的代價](/getting-started/headscale/)。
 
 > 本文依 2026 年 10 月的 Tailscale 官方文件整理，CLI 範例以 Tailscale v1.104 為準。自架 DERP 目前是 alpha 功能。
 
