@@ -1,6 +1,6 @@
 ---
 title: OPNsense／pfSense／UniFi 當 subnet router 的限制
-description: OPNsense、pfSense 與 UniFi（UDM／UCG）都是熱門的防火牆／路由器，但要拿來當 Tailscale subnet router 有各自限制：OPNsense 與 pfSense 是 FreeBSD，關 SNAT 的 --snat-subnet-routes=false 官方只支援 Linux、site-to-site 也要求 Linux；UniFi 沒有官方支援，社群安裝會被韌體更新打壞。本文逐一說明，並給出用一台 Linux 小機替代的建議
+description: 解析 OPNsense、pfSense（FreeBSD 無法關 SNAT 與 site-to-site）與 UniFi（無官方支援）跑 Tailscale subnet router 的限制，並提供 Linux 小機替代方案。
 sidebar:
   order: 4.5
   label: OPNsense／pfSense／UniFi

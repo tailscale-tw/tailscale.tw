@@ -12,6 +12,7 @@
     "lint": "eslint .",
     "lint:docs": "nimbus-docs lint",
     "lint:docs:fix": "nimbus-docs lint --fix",
+    "lint:descriptions": "node scripts/check-descriptions.mjs",
     "lint:text": "autocorrect --lint src/content/",
     "fix:text": "autocorrect --fix src/content/",
     "format": "prettier --write .",
