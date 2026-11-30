@@ -1,12 +1,12 @@
 ---
 title: 在 Synology NAS 上安裝 Tailscale 憑證方法
-description: 在 Synology NAS 透過 tailscale cert 申請 *.ts.net 的 Let's Encrypt HTTPS 憑證並匯入 DSM，讓內網與遠端管理介面不再出現憑證警告。
+description: 透過 tailscale configure synology-cert 與 DSM 排程任務定期申請並套用 *.ts.net 的 Let's Encrypt HTTPS 憑證，讓 Synology 管理介面不再出現憑證警告。
 sidebar:
   order: 5
   label: 在 Synology NAS 上安裝 Tailscale 憑證方法
 ---
 
-可以使用一個未記載於文件上的指令
+在 Synology NAS 上安裝並自動更新 Tailscale 的 `*.ts.net` Let's Encrypt HTTPS 憑證，可以直接使用內建但未記載於官方文件的 `tailscale configure synology-cert` 指令，並搭配 DSM 任務排程表定期執行：
 
 ```bash
 tailscale configure synology-cert

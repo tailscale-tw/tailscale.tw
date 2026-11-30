@@ -6,7 +6,7 @@ sidebar:
   label: 憑證自動更新
 ---
 
-自動更新 [PVE](https://pve.proxmox.com/wiki/Main_Page) 上的 [Tailscale](https://tailscale.com/) 憑證
+在 [Proxmox Virtual Environment（PVE）](https://pve.proxmox.com/wiki/Main_Page) 主機上，可以用 `tailscale cert` 申請 `*.ts.net` 的 Let's Encrypt HTTPS 憑證並透過 `pvenode cert set` 套用到 8006 管理介面。因為憑證有 90 天效期，本文用腳本搭配 systemd timer 自動檢查並續期，避免憑證過期出現瀏覽器警告。
 
 ## Prerequisite
 

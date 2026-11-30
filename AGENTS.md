@@ -17,12 +17,13 @@ bun run build        # static build into dist/ (also builds Pagefind search + OG
 bun run typecheck    # astro check
 bun run lint         # eslint
 bun run format       # prettier --write (format:check in CI)
-bun run lint:docs    # nimbus-docs lint (frontmatter shape, internal links); lint:docs:fix to autofix
-bun run lint:text    # autocorrect: CJK/Latin spacing in src/content/; fix:text to autofix
-bun run preview:cf   # build + wrangler dev
+bun run lint:docs          # nimbus-docs lint (frontmatter shape, internal links); lint:docs:fix to autofix
+bun run lint:descriptions  # check description presence, uniqueness, and weighted width (60–220 error, 90–150 warn)
+bun run lint:text          # autocorrect: CJK/Latin spacing in src/content/; fix:text to autofix
+bun run preview:cf         # build + wrangler dev
 ```
 
-Bun is the package manager (version pinned by `packageManager` in `package.json`); Astro and wrangler still run on Node 22. There are no unit tests. CI (`.github/workflows/ci.yml`, on PRs) runs `lint:text`, `lint`, `format:check`, then `typecheck`, `build` and `lint:docs` (it needs `.nimbus/routes.json` written by the build). Run these before pushing.
+Bun is the package manager (version pinned by `packageManager` in `package.json`); Astro and wrangler still run on Node 22. There are no unit tests. CI (`.github/workflows/ci.yml`, on PRs) runs `lint:text`, `lint:descriptions`, `lint`, `format:check`, then `typecheck`, `build` and `lint:docs` (it needs `.nimbus/routes.json` written by the build). Run these before pushing.
 
 The Nimbus CLI is `bunx @cloudflare/nimbus-docs <command>` (uses the installed version; the scoped name avoids an unrelated `nimbus-docs` package).
 
@@ -53,10 +54,12 @@ The home page is `src/content/docs/index.mdx` (no `src/pages/index.astro`).
 
 - The file path is the URL: `pve/tailscale-on-lxc.mdx` → `/pve/tailscale-on-lxc/`. These URLs match the old MkDocs site — don't rename or move files without adding redirects.
 - Redirects: when a page moves, add a 301 to `public/_redirects` (Cloudflare Workers static assets), one line each for the URL with and without the trailing slash, e.g. `/platforms/codex-cloud/ /ai/codex-cloud/ 301`, and update internal links to the new path.
-- Frontmatter: `title` (required; it renders as the H1, so don't repeat it in the body), `description`, `sidebar.order`, `sidebar.label` (shorter sidebar text). There is no central nav file.
+- Frontmatter: `title` (required; it renders as the H1, so don't repeat it in the body), `description` (required; enforced by `bun run lint:descriptions` — unique across pages, must not equal `title`, weighted width CJK = 2 / ASCII = 1 must stay within 60–220 with 90–150 recommended, and put the key takeaway within the first ~50 CJK characters), `sidebar.order`, `sidebar.label` (shorter sidebar text), and optional `datePublished` (overrides git first-commit date in `TechArticle` JSON-LD). There is no central nav file.
 - A section is a directory with an `index.mdx` that sets `sidebar.group.label` and a `sidebar.order` that positions the section among the others (currently getting-started `-1`, features `0`, performance `0.5`, admin `0.75`, ai `0.9`, pve `1`, synology `4`, platforms `5`, use-cases `6`, troubleshooting `7`; pick an unused value for a new section). The section `index.mdx` links its child pages manually; when adding a page, add it to that list too.
 - Write in 台灣正體中文 with Taiwan terminology. Put a space between CJK and Latin/digits (`bun run fix:text` applies it).
-- New articles start with a version note blockquote, e.g. `> 本文以 Tailscale v1.102（2026 年 10 月）為準…`, stating the Tailscale version and date the content was verified against. Older articles under `pve/` and `synology/` don't have one; don't add it when editing them unless the content is re-verified.
+- **Answer-first opening**: Start each article with 2–3 sentences that directly answer what problem the page solves and the core conclusion or applicability, spelling out unfamiliar terms on first mention (see `performance/bbr.mdx` or `features/subnet-router.mdx` for examples).
+- **Version note & evidence**: New articles follow the opening with a version note blockquote, e.g. `> 本文以 Tailscale v1.102（2026 年 10 月）為準…`, stating the Tailscale version and date the content was verified against. Prefer concrete benchmarks, Taiwan ISP/NAT context, and links to primary official docs or source code. Older articles under `pve/` and `synology/` don't have a version note; don't add it when editing them unless the content is re-verified.
+- **FAQ sections**: Use `## 常見問題` with a bullet list of `- **問題？** 自包含的簡潔回答。` so each Q&A is easy for both readers and AI systems to extract; use `###` subheadings only when an answer needs multiple paragraphs or code blocks. Do not add `FAQPage` JSON-LD (Google deprecated FAQ rich results in May 2026).
 - Internal links are root-relative with a trailing slash: `[Tailscale Serve](/features/serve/)`. `lint:docs` fails on broken ones.
 - MDX components are PascalCase. Register a component in `src/components.ts` to use it without an import. Partials go through `<Render file="<slug>" />`; never import `.mdx` directly.
 - Icons: `<Icon name="ph:<glyph>" class="w-4 h-4" />` from `@cloudflare/nimbus-docs/components/Icon.astro` (Phosphor glyphs).
