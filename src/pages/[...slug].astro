@@ -13,6 +13,7 @@ import {
   stripBase,
 } from "@cloudflare/nimbus-docs/runtime";
 import { components } from "../components";
+import { getGitDatePublished } from "../lib/git-date-published";
 
 export const prerender = true;
 export const getStaticPaths = getDocsStaticPaths;
@@ -43,6 +44,13 @@ const breadcrumbs = await getBreadcrumbs(currentSlug, {
 const editUrl = await getEditUrl(entry);
 // Frontmatter wins; git is the fallback.
 const lastUpdated = entry.data.lastUpdated ?? (await getLastUpdated(entry));
+const datePublished =
+  entry.data.datePublished ?? getGitDatePublished(entry.filePath);
+// 首頁、分類首頁（*/index.mdx）與 /about/ 不視為技術文章，不輸出 TechArticle。
+const isIndexFile =
+  entry.filePath !== undefined &&
+  /(?:^|\/)index\.mdx?$/.test(entry.filePath.replace(/\\/g, "/"));
+const isArticle = !isIndexFile && currentSlug !== "/about";
 // `tocOn` already implies `tableOfContents !== false`, but TS can't carry
 // that boolean narrowing to the value here — re-check it so `getTOC` only
 // ever sees its options object (or undefined), never `false`.
@@ -66,6 +74,8 @@ const socialImage = entry.data.socialImage ?? ogImageUrl;
   markdownUrl={markdownUrl}
   socialImage={socialImage}
   lastUpdated={lastUpdated}
+  datePublished={datePublished}
+  isArticle={isArticle}
   editUrl={editUrl}
   draft={entry.data.draft}
   audience={entry.data.audience}

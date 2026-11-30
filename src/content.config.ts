@@ -14,6 +14,9 @@ export const collections = {
         // Nimbus docs are agent-friendly by default. Set `audience: human`
         // to flag a page that's written primarily for human readers.
         audience: z.literal("human").optional(),
+        // Optional override for TechArticle JSON-LD `datePublished` (falls back
+        // to the earliest git commit for the file).
+        datePublished: z.coerce.date().optional(),
       },
     })
   ),
