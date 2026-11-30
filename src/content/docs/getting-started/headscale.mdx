@@ -42,7 +42,7 @@ Headscale 取代的只有控制平面這一塊。用戶端仍是官方的 Tailsc
 tailscale login --login-server https://headscale.example.com
 ```
 
-各平台入口不同：iOS 與 Android 在登入選單裡選自訂（alternate）伺服器；macOS GUI 要先按住 Option 點選選單列圖示，再從 Debug 選單新增帳號；tvOS 則要在系統設定裡填寫，官方文件特別提醒 **tvOS 在設定好網址前不要先登入**；Windows 用上面的指令。這些細節以 Headscale 的[各平台連線說明](https://headscale.net/stable/usage/connect/apple/)為準。
+各平台入口不同：iOS 與 Android 在登入選單裡選自訂（alternate）伺服器；macOS GUI 要先按住 Option 點選選單列圖示，再從 Debug 選單新增帳號；tvOS 則要在系統設定裡填寫，官方文件特別提醒 **tvOS 在設定好網址前不要先登入**；Windows 用上面的指令。這些細節以 Headscale 的[各平台連線說明](https://headscale.net/stable/about/clients/)（該頁連到 Apple、Windows、Android 各自的文件）為準。
 
 ## 功能：支援什麼、缺什麼
 
@@ -69,7 +69,7 @@ tailscale login --login-server https://headscale.example.com
 
 功能頁沒有列出的東西，不代表支援。以下是我另外查 Headscale GitHub issue 的結果（2026 年 11 月，狀態會變）：
 
-- **Tailnet Lock**：[#1307](https://github.com/juanfont/headscale/issues/1307) 是 open 的功能請求，目前看不到支援。
+- **[Tailnet Lock](/admin/device-security/)**：[#1307](https://github.com/juanfont/headscale/issues/1307) 是 open 的功能請求，目前看不到支援。
 - **SSH 工作階段錄影**：[#1793](https://github.com/juanfont/headscale/issues/1793) open，見 [SSH session recording](/features/ssh-session-recording/)。
 - **`tailscale cert` 與 [HTTPS 憑證](/features/https-certificates/)**：相關的 [#2137](https://github.com/juanfont/headscale/issues/2137) 已關閉，但 Serve 與 Funnel 在功能頁仍列為未支援，實際行為請自行測試。
 - **[Tailscale PAM](/features/tailscale-pam/)**：找不到相關 issue，官方文件也沒有說明，視為未知。
@@ -122,7 +122,7 @@ tailscale login --login-server https://headscale.example.com
 - 需要 Funnel、Serve、網路流量記錄、裝置狀態檢查，或其他依賴官方服務的功能。
 - 需要多個 tailnet、正式的企業支援、稽核與合規保證。
 - 沒有人能長期追發行版與處理升級。
-- 只想「少一點對 Tailscale 的信任」：節點之間的流量本來就是端對端加密，控制平面看不到明文；Headscale 改變的是誰持有金鑰交換與政策，不是資料有沒有加密。要降低對控制平面的信任，官方另有 Tailnet Lock，見 [Tailnet Lock（官方）](https://tailscale.com/docs/features/tailnet-lock)；Headscale 目前沒有這項功能（上節的 issue #1307）。
+- 只想「少一點對 Tailscale 的信任」：節點之間的流量本來就是端對端加密，控制平面看不到明文；Headscale 改變的是誰持有金鑰交換與政策，不是資料有沒有加密。要降低對控制平面的信任，官方另有 [Tailnet Lock](/admin/device-security/)，見 [官方文件](https://tailscale.com/docs/features/tailnet-lock)；Headscale 目前沒有這項功能（上節的 issue #1307）。
 
 ## 要不要開始
 
