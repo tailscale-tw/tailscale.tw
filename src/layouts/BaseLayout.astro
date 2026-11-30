@@ -59,6 +59,14 @@ const resolvedMarkdownUrl =
   basedMarkdownUrl && Astro.site
     ? new URL(basedMarkdownUrl, Astro.site).href
     : basedMarkdownUrl;
+
+// 內頁的 OG 圖（src/pages/og/[...slug].ts）印的是該頁標題，alt 直接用標題
+// 以符合圖片實際文字；首頁與無自訂 socialImage 的頁面（如 404 用 /og.png）
+// 留空，讓 NimbusHead 退回 config.socialImageAlt。
+const routeKey = (path: string) => path.replace(/\/+$/, "") || "/";
+const isHomePage =
+  routeKey(Astro.url.pathname) === routeKey(withBase("/", baseUrl));
+const socialImageAlt = !isHomePage && socialImage ? title : undefined;
 ---
 
 <!doctype html>
@@ -143,6 +151,7 @@ const resolvedMarkdownUrl =
       noindex={noindex}
       markdownUrl={markdownUrl}
       socialImage={socialImage}
+      socialImageAlt={socialImageAlt}
       lastUpdated={lastUpdated}
       head={pageHead}
       collection={collection}
