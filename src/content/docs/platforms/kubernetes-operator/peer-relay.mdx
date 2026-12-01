@@ -8,7 +8,7 @@ sidebar:
 
 叢集在 VPC 或 NAT 後面、跟其他裝置直連打不通時，流量只能繞官方 DERP——頻寬有限、延遲較高。Tailscale v1.102 起 operator 多了 `PeerRelay` CRD：在叢集內部署與維護自己的 Peer Relay 節點，其他裝置直連失敗時改由它轉送。每個副本前面有 LoadBalancer Service 提供穩定的公開 UDP 位址，operator 會自動把位址寫成 static endpoint 廣告出去，不必自己登進機器下指令。這篇講 PeerRelay 的欄位（以 v1.104.7 原始碼為準）、公開位址的幾種來源，以及跟手動跑 peer relay 的差別。
 
-> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。PeerRelay 的欄位以 v1.104.7 的 `k8s-operator/api.md` 與 `k8s-operator/apis/v1alpha1/types_peerrelay.go` 為準；官方 install 頁的 CRD 清單還沒列入 PeerRelay，但已有專頁 [Host peer relays in Kubernetes](https://tailscale.com/docs/kubernetes-operator/peer-relay)，功能背景參考官方 [1.102 部落格](https://tailscale.com/blog/kubernetes-operator-1102)。範例以 k3s 叢集為對象（寫作時最新穩定版 v1.37.2+k3s1，Kubernetes v1.37）。
+> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。PeerRelay 的欄位以 v1.104.7 的 `k8s-operator/api.md` 與 `k8s-operator/apis/v1alpha1/types_peerrelay.go` 為準；官方 install 頁的 CRD 清單只列了 6 個（沒有 PeerRelay，連 ProxyGroupPolicy 也沒有），與 v1.104.7 static manifest 的 8 個 CRD 不一致，但 PeerRelay 已有專頁 [Host peer relays in Kubernetes](https://tailscale.com/docs/kubernetes-operator/peer-relay)，功能背景參考官方 [1.102 部落格](https://tailscale.com/blog/kubernetes-operator-1102)。範例以 k3s 叢集為對象（寫作時最新穩定版 v1.37.2+k3s1，Kubernetes v1.37）。
 
 ## Peer Relay 複習
 

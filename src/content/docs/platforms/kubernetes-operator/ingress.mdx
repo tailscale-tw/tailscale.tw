@@ -172,7 +172,7 @@ Tailscale 從 v1.102 起對簽發行為做了一串改良（依官方 1.102 部�
 v1.104 又加了**共用 ACME 帳號**：續簽免計額度，但只有「原簽發的 ACME 帳號」來續簽才免計。預設每個代理各自一個帳號，代理 Pod 重建就會失去免計資格。開啟共用帳號（任選其一）：
 
 - Helm 值 `operatorConfig.sharedACMEAccountKey: true`（對所有 ProxyGroup）。
-- 單一 ProxyGroup 加註解 `tailscale.com/share-acme-account: "true"`（優先於上面的 operator 設定）。
+- 單一 ProxyGroup 加註解 `tailscale.com/share-acme-account: "true"`（優先於上面的 operator 設定；註解設成 `"false"` 則讓該 ProxyGroup 退出，即使 operator 全域已開啟）。
 
 開啟後 operator 會在 `tailscale` namespace 建立 `tailscale-acme-accounts` Secret 保存共用帳號金鑰。啟用不會立即重簽憑證，既有的憑證會在日常續期時陸續轉到共用帳號，慢慢享受免計。
 
@@ -210,7 +210,7 @@ HA 模式有一個重要差異：存取控制的對象不再是代理節點，�
 
 - ACL 要加 services 的 `autoApprovers`，讓 `tag:k8s` 自己核准自己（見 [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)）。
 - grants 的 `dst` 要對準 Tailscale Service 的 `svc:` 名稱，或 `tailscale.com/tags` 註解設定的 tag——**不是** `tag:k8s` 代理節點。
-- Kubernetes 端的 RBAC 也不同：官方註明 Ingress 的 ProxyGroup Pod 需要額外權限（例如建立 Tailscale Service），細節見[官方 RBAC 文件](https://tailscale.com/docs/kubernetes-operator/reference/rbac)，裝完才發現權限不足會來回很多次。
+- 官方 [RBAC 文件](https://tailscale.com/docs/kubernetes-operator/reference/rbac)談的 HA 權限主要在 tailnet 端：services 的 `autoApprovers`，以及 Tailscale Service 的 tag 與 grants（上面兩點）。Kubernetes 端的 ServiceAccount 與 Role 由 operator 自動建立，不需要自己補。
 
 ## 常見問題
 
