@@ -208,7 +208,7 @@ psql -h ${rds_magic_dns_name} -U postgres
 
 ## 常見問題
 
-- **目標要寫哪個註解？** `tailscale.com/tailnet-fqdn`（MagicDNS 名稱）或 `tailscale.com/tailnet-ip`（tailnet IP）二選一，不能同時設；官方建議用名稱。
+- **目標要寫哪個註解？** `tailscale.com/tailnet-fqdn`（MagicDNS 名稱）或 `tailscale.com/tailnet-ip`（tailnet IP）二選一，不能同時設；官方建議用名稱。官方 [Egress 總覽頁](https://tailscale.com/docs/kubernetes-operator/egress)的文字寫成 `tailscale.com/tailnet-target-ip`，與同份文件的實作指南和 v1.104.7 原始碼（`cmd/k8s-operator/sts.go`）不符；`tailnet-target-ip` 這個名稱不存在，寫錯時 operator 不會報錯，請以 `tailnet-ip` 為準。
 - **連不到 subnet router 後面的 IP？** 檢查 ProxyClass 有沒有開 `tailscale.acceptRoutes`、路由有沒有在 Admin console 核准。
 - **ExternalName Service 的 ports 要怎麼寫？** 明確列出所有要用的埠；只認 `port`、`protocol`、`name`。
 - **Pod 能直接用 tailnet IP 連目標嗎？** 不能（官方註明 Pod 無法用 tailnet 的原始 IP 直連目標）；走 Service 的 ClusterIP，或配 DNSConfig 後用 MagicDNS 名稱。
