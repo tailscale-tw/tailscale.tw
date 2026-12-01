@@ -215,6 +215,8 @@ sudo tailscale set --ssh=false
 5. **本機帳號**：`users` 寫的帳號要在目的機器上真的存在。
 6. **known_hosts 錯誤**：Tailscale SSH 依賴主機名稱寫入的 `known_hosts`，DNS 解析不到時可能出錯，可以試試 Tailscale IP 或 `tailscale ssh`。
 
+幫家人的 Linux 電腦做遠端支援的整體流程與權限設計，見 [幫家人長輩做遠端技術支援](/use-cases/family-tech-support/)。
+
 ## 參考資料
 
 - [Tailscale SSH（官方）](https://tailscale.com/docs/features/tailscale-ssh)
