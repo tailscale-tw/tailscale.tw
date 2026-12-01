@@ -156,7 +156,7 @@ spec:
 
 ## ProxyGroupPolicy：限制 namespace 用哪個 ProxyGroup
 
-多租戶叢集（或一個叢集接多個 tailnet）時，可以用 `ProxyGroupPolicy`（v1.96 起）限定 namespace 能用的 ProxyGroup：`spec.ingress`／`spec.egress` 各是一份允許清單，清單外的名稱會被 Kubernetes API server 直接拒絕（operator 把它轉成 ValidatingAdmissionPolicy）。
+多租戶叢集（或一個叢集接多個 tailnet，見 [Workload identity 與多 tailnet](/platforms/kubernetes-operator/workload-identity/)）時，可以用 `ProxyGroupPolicy`（v1.96 起）限定 namespace 能用的 ProxyGroup：`spec.ingress`／`spec.egress` 各是一份允許清單，清單外的名稱會被 Kubernetes API server 直接拒絕（operator 把它轉成 ValidatingAdmissionPolicy）。
 
 - namespace 裡**沒有** ProxyGroupPolicy = 全放行（allow-all）。
 - 空清單 = 該方向全拒。deny-all 就寫：

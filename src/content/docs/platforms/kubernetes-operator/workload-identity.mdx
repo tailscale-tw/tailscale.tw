@@ -1,0 +1,153 @@
+---
+title: Kubernetes operator 不放長期密鑰：workload identity federation 與多 tailnet
+description: 用 workload identity federation 取代 OAuth client secret、用 Tailnet CRD 管理多 tailnet：設定流程、兩者取捨、audience 的說明差異與 tag 規劃。
+sidebar:
+  order: 4
+  label: Workload identity 與多 tailnet
+---
+
+operator 預設用 OAuth client secret 當長期密鑰，secret 外洩等於別人能一直替你的叢集建節點。兩個替代方案：**workload identity federation**（WIF）改用 Kubernetes 自己的 ServiceAccount token 當 OIDC 身分，叢集裡完全不放 secret；**Tailnet CRD** 讓一個 operator 同時管理多個 tailnet 的裝置（多租戶、多組織，v1.96 起）。這篇講 WIF 的設定與取捨、Tailnet CRD 的用法，最後整理 tag 規劃。
+
+> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。`TailnetSpec`／`TailnetCredentials`、chart 的 `oauth.audience` 與 projected token 行為以 v1.104.7 的 `k8s-operator/apis/v1alpha1/types_tailnet.go` 與 `cmd/k8s-operator/deploy/chart/` 核對；官方 WIF 頁與一般 WIF 文件對 audience 的說明不一致，文中寫明。範例以 k3s 叢集為對象（寫作時最新穩定版 v1.37.2+k3s1，Kubernetes v1.37）。
+
+## Workload identity federation：叢集裡不放 secret
+
+WIF 的機制是：operator 把自己 Pod 的 **ServiceAccount token** 當成 OIDC JWT，拿去跟 Tailscale 換短效 API token——憑證的信任來自「叢集的 OIDC issuer 對這個 SA 的背書」，不是一把長期 secret。一般裝置的 WIF 概念（`--client-id`、`--audience`、federated identity）見 [OAuth client](/admin/oauth-clients/) 的「Workload identity federation」一節。
+
+**前提**：叢集的 OIDC discovery 端點要**公開可達**（Tailscale 要抓得到你的 issuer 金鑰）。開一個 ClusterRoleBinding 允許未認證存取：
+
+```bash
+kubectl create clusterrolebinding oidc-discovery \
+  --clusterrole=system:service-account-issuer-discovery \
+  --group=system:unauthenticated
+```
+
+查叢集的 issuer（需要 `jq`）：
+
+```bash
+ISSUER="$(kubectl get --raw /.well-known/openid-configuration | jq '.issuer')"
+```
+
+**後台設定**：到 [Trust credentials](https://console.tailscale.com/admin/settings/trust-credentials) 建 **OpenID Connect** 型憑證——Issuer 選 **Custom issuer**、Issuer URL 填 `$ISSUER`、**Subject** 填 `system:serviceaccount:tailscale:operator`（operator 的 SA）；scope 與 tag 跟 OAuth client 一樣（Services／Devices Core／Auth Keys 都要 write，tag 選 `tag:k8s-operator`）。
+
+**audience 的說明差異（官方兩份文件不一致）**：operator 的 WIF 頁寫「Audience 欄位留空」；一般 [Workload identity federation](https://tailscale.com/docs/features/workload-identity-federation) 文件則說後台會產生 audience（格式 `api.tailscale.com/<client ID>`）、token 交換時會核對 `aud` claim。v1.104.7 的 chart 原始碼（`deployment.yaml`）在 `oauth.audience` 有值時，把它當成 projected ServiceAccount token 的 audience。實務上以**後台該 federated identity 顯示的 audience 值**為準，留空與否照後台介面操作，Helm 值與後台保持一致。
+
+**Helm 安裝**：把 OAuth 的 `oauth.clientSecret` 換成 `oauth.audience`：
+
+```bash
+helm upgrade --install tailscale-operator tailscale/tailscale-operator \
+  --namespace=tailscale \
+  --create-namespace \
+  --set-string oauth.clientId="<Client ID>" \
+  --set-string oauth.audience="<Audience>" \
+  --wait
+```
+
+從 OAuth 遷移時，記得把舊的 `--set-string oauth.clientSecret` 一併拿掉：v1.104.7 的 `values.yaml` 註明 `oauth.clientSecret` 優先於 `oauth.audience`，沒清掉的話 chart 會繼續用 client secret，WIF 靜靜不生效。
+
+chart 偵測到 `oauth.audience` 就會改用 projected SA token volume（掛在 `/var/run/secrets/tailscale/serviceaccount`），`CLIENT_ID` 改由環境變數提供，不再有 client secret 檔案。
+
+**Static manifest**：刪掉 `operator-oauth` Secret 定義；Deployment 加上 `CLIENT_ID` 環境變數與 projected volume：
+
+```yaml
+env:
+  - name: CLIENT_ID
+    value: "<Client ID>"
+volumeMounts:
+  - mountPath: /var/run/secrets/tailscale/serviceaccount
+    name: oidc-jwt
+    readOnly: true
+volumes:
+  - name: oidc-jwt
+    projected:
+      defaultMode: 420
+      sources:
+        - serviceAccountToken:
+            audience: "<Audience>"
+            expirationSeconds: 3600
+            path: token
+```
+
+套用並確認不再使用 `operator-oauth` 後，把舊 secret 刪掉。
+
+**取捨**：
+
+|      | OAuth client                       | Workload identity federation        |
+| ---- | ---------------------------------- | ----------------------------------- |
+| 密鑰 | 長期 client secret（要保管、輪替） | 無長期密鑰，身分來自叢集 SA token   |
+| 前提 | 無                                 | 叢集 OIDC discovery 端點公開可達    |
+| 設定 | 較簡單                             | 多 issuer／subject 與 audience 對齊 |
+| 輪替 | 建新 client、撤舊                  | 平台代管，不用自己輪 secret         |
+
+## Tailnet CRD：一個 operator 管多個 tailnet
+
+一個 operator 想同時替多個 tailnet 管理裝置（例如多租戶、每個團隊一個 tailnet），用 `Tailnet` CRD（v1.96 起）。每個 tailnet 要準備兩樣東西：
+
+1. 該 tailnet 的 `tagOwners`（與單 tailnet 相同）。
+2. 一個 Secret（放在 operator namespace），內容是 `client_id` 加上 `client_secret`（OAuth）**或** `audience`（WIF）——兩者互斥（v1.104.7 的 `TailnetCredentials` 註解明言）：
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: example-tailnet
+  namespace: tailscale
+stringData:
+  client_id: "<Client ID>"
+  client_secret: "<Client secret>" # 或 client_id + audience（WIF）
+```
+
+再建 cluster 層級的 `Tailnet` 資源指向它：
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: Tailnet
+metadata:
+  name: example-tailnet
+spec:
+  credentials:
+    secretName: example-tailnet
+```
+
+operator 驗證憑證可用後，`Tailnet` 會進入 `TailnetReady` 狀態（`kubectl get tailnet` 可查）。接著在 `ProxyGroup`、`Connector`、`Recorder`、`PeerRelay` 的 `spec.tailnet` 填上名字，資源就會註冊到那個 tailnet；欄位建立後不能改，留白代表用 operator 原本的 tailnet：
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: ProxyGroup
+metadata:
+  name: example-proxygroup
+spec:
+  type: kube-apiserver
+  tailnet: example-tailnet
+```
+
+注意官方 multi-tailnet 頁的範例把 apiVersion 寫成 `tailscale.com/v1alpha`（少了一個 1）——v1.104.7 原始碼的 `Tailnet` 就是 `tailscale.com/v1alpha1`，以原始碼為準。各資源的 `spec.tailnet` 在 [Connector](/platforms/kubernetes-operator/connector/)、[ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)、[Peer Relay](/platforms/kubernetes-operator/peer-relay/) 的欄位說明都有提。
+
+## Tag 規劃
+
+多 tailnet、多租戶時，tag 規劃決定「誰能連到誰」。依官方 [tags 參考頁](https://tailscale.com/docs/kubernetes-operator/reference/tags)：
+
+- **預設 tag**：operator 自己 `tag:k8s-operator`、代理裝置 `tag:k8s`。Helm 的 `operatorConfig.defaultTags`／`proxyConfig.defaultTags` 可以改預設。
+- **每資源覆寫**：`Connector`、`ProxyGroup` 用 `spec.tags`；單獨的 Service／Ingress 用 `tailscale.com/tags` 註解。
+- **所有自訂 tag 都要 operator 是 owner**（`tagOwners`），多 tailnet 時每個 tailnet 各要一份。
+- **限制**：`tailscale.com/tags` 只在初次建立裝置時套用，改註解要重建 Service 才生效；Connector 的 tag 建立後不能改。
+- **最小權限**：grants 的 `dst` 對準各資源的 tag 收斂存取（範例見 [群組首頁](/platforms/kubernetes-operator/)的 grants 一節與 [API server proxy](/platforms/kubernetes-operator/api-server-proxy/) 的 impersonation 一節——tagged 裝置連 API server proxy 時，tag 會被當成 Kubernetes group）。
+
+## 常見問題
+
+- **WIF 和 OAuth client 怎麼選？** 不想放長期 secret、且叢集 OIDC 端點能公開，選 WIF；否則用 OAuth client。
+- **audience 到底填什麼？** 官方兩份文件說法不一（operator WIF 頁說留空、一般 WIF 頁說後台會產生）；以你後台 federated identity 顯示的值為準，並與 Helm／projected token 保持一致。
+- **多 tailnet 要幾份憑證？** 每個 tailnet 一個 Secret（OAuth 或 WIF）＋一個 Tailnet 資源。
+- **Tailnet 是 cluster 層級嗎？** 是；資源用 `spec.tailnet` 參照（immutable，留白＝operator 原 tailnet）。
+- **改了 `tailscale.com/tags` 為什麼沒生效？** tag 只在初次建立裝置時套用，改註解要重建 Service；Connector 的 tag 建立後不能改。
+
+## 參考資料
+
+- [Configure workload identity federation for the Tailscale Kubernetes Operator（官方文件）](https://tailscale.com/docs/kubernetes-operator/manage-and-configure/workload-identity-federation)
+- [Use multiple tailnets for devices running on Kubernetes（官方文件）](https://tailscale.com/docs/kubernetes-operator/manage-and-configure/multi-tailnet)
+- [Tag customization for the Tailscale Kubernetes Operator（官方文件）](https://tailscale.com/docs/kubernetes-operator/reference/tags)
+- [Workload identity federation（官方文件）](https://tailscale.com/docs/features/workload-identity-federation)
+- [Tailscale 原始碼 `k8s-operator/apis/v1alpha1/types_tailnet.go` 與 `cmd/k8s-operator/deploy/chart/`（v1.104.7）](https://github.com/tailscale/tailscale/tree/v1.104.7)
+- [OAuth client](/admin/oauth-clients/)
+- [GitHub Actions 進 tailnet](/ai/github-actions/)
+- [群組首頁](/platforms/kubernetes-operator/)

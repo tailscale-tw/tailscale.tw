@@ -80,6 +80,7 @@ jobs:
 - 需要 Tailscale **1.90.1 以上**。
 - 和 OAuth client 一樣，federated identity 要有 `auth_keys` scope、要指定 tag。
 - federation 的機制（`--client-id`、`--audience` 等）見 [OAuth client](/admin/oauth-clients/) 的「Workload identity federation」一節。
+- Kubernetes operator 也可以用同一套機制（叢集的 OIDC issuer 當信任來源、Pod 的 ServiceAccount token 當 JWT），安裝與取捨見〈[Kubernetes operator 的 workload identity 與多 tailnet](/platforms/kubernetes-operator/workload-identity/)〉。
 
 ### 方式三：auth key（已棄用）
 
