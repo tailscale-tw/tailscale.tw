@@ -89,7 +89,7 @@ Deck 也是一般裝置，node key 預設 **180 天**到期，到期後就要重
 
 - **一定要進 Desktop Mode 嗎？** 安裝與登入需要，因為要開終端機。裝好後 `tailscaled` 會開機自動啟動，平常在 Gaming Mode 也在背景運作。
 - **SteamOS 更新後 Tailscale 不見了怎麼辦？** 先用 `systemctl status tailscaled` 檢查，不行就重新執行 deck-tailscale 的 `tailscale.sh`，設定與登入狀態通常不需重做（作者未實測）。
-- **可以用 Flatpak 或 Discover 裝 Tailscale 嗎？** 作者沒有找到 Tailscale 官方的 Flatpak，相關需求（[#8777](https://github.com/tailscale/tailscale/issues/8777)）仍是開啟狀態，本文不涵蓋。
+- **可以用 Flatpak 或 Discover 裝 Tailscale 嗎？** 作者沒有找到 Tailscale 官方的 Flatpak，相關需求（[#8777](https://github.com/tailscale/tailscale/issues/8777)）仍是開啟狀態，本文不涵蓋。Tailscale 官方部落格的說明是：Tailscale 要用底層的核心網路功能，Flatpak 沙箱會擋掉，而且它在 Linux 上是系統服務，不是一般的圖形應用程式。
 - **為什麼 Tailscale SSH 連進 Deck 更新會斷？** 因為腳本最後會重啟 `tailscaled`，中斷你的 Tailscale SSH 連線；README 也建議改用一般 SSH 進行更新。
 - **Steam Deck 可以當 exit node 或 subnet router 嗎？** 技術上它就是一台 Linux 機器，但作者沒有驗證，且掌機會休眠，不適合當常駐的網路角色。
 
