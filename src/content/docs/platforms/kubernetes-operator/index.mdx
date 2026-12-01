@@ -71,7 +71,7 @@ DNSConfig、Recorder、Tailnet、PeerRelay、ProxyGroupPolicy 的詳細用法會
 - **`[]`**：官方語法文件定義它是 `["autogroup:admin"]` 的簡寫，兩種寫法完全等價。
 - **`["autogroup:admin"]`**：明寫的版本。因為 `autogroup:admin` 與 `autogroup:network-admin` 本來就能指派所有 tag，實際上就是只讓這兩個 autogroup 指派 tag。
 
-operator 是透過下一步的 OAuth client 拿到 `tag:k8s-operator`，不靠 tagOwners，所以兩種寫法都能用。tag 的寫法見 [Tags 與 auth key](/admin/tags-auth-keys/)。
+`tag:k8s-operator` 要先在 `tagOwners` 宣告，下一步建立 OAuth client 時才選得到它；兩種寫法都讓 admin 能指派這個 tag，所以都能用。tag 的寫法見 [Tags 與 auth key](/admin/tags-auth-keys/)。
 
 ### 2. 建立 OAuth client
 
