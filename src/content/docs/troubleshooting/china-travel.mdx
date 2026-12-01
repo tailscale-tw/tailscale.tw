@@ -1,0 +1,111 @@
+---
+title: 中國出差連得回台灣嗎：控制平面、直連與 DERP 三層檢查
+description: 到中國出差連不回台灣的 Tailscale？依控制平面、直連、DERP 中繼三層，用 status、debug ts2021、netcheck、ping 逐層判斷，並說明自架 DERP 的選項與限制
+sidebar:
+  order: 2.7
+  label: 中國出差連回台灣
+---
+
+到中國出差後，Tailscale 連不回台灣，問題幾乎一定落在三層之一：**控制平面**（登入與取得裝置清單）、**直連**（兩台之間的 UDP 打洞），或 **DERP 中繼**（直連失敗時的備援）。已經登入、已有連線的裝置，即使控制平面暫時連不上，既有連線仍可持續，但**無法建立新連線、換金鑰或更新 policy**。本文教你分層檢查，並**不保證**在任何時間、任何網路都連得上。
+
+> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，以 Tailscale v1.104 為準。**作者無法在中國的網路環境實測**，網路阻擋與連線品質會隨地區、電信業者、時間而變，這類狀況會隨時變動。下文每個重點都標示來源：【官方】來自 Tailscale 官方文件或原始碼，【推論】是作者依機制推斷，【社群】是第三方回報，沒有驗證。法規方面，各國對 VPN 的規定不同，使用前請自行確認並遵守當地法律，本文不提供法律意見。
+
+## 先建立三層模型
+
+| 層級        | 負責什麼                            | 出問題時的症狀                                            |
+| ----------- | ----------------------------------- | --------------------------------------------------------- |
+| 控制平面    | 登入、換金鑰、分發裝置清單與 policy | 登入逾時、`tailscale status` 顯示健康警告、裝置清單不更新 |
+| 直連（UDP） | 兩台裝置之間的 WireGuard 點對點連線 | `tailscale ping` 顯示 `via DERP`，延遲高、速度慢          |
+| DERP 中繼   | 直連失敗時，經 TCP 443 中繼加密封包 | 連 `via DERP` 都不通，或 DERP 延遲欄位全空                |
+
+【官方】Tailscale 的流量**不經過**控制平面（coordination service）。控制平面不可用時，已有的連線與快取的 policy 仍然有效，但不能建立新連線、換金鑰或取得 policy 更新（[控制與資料平面](https://tailscale.com/docs/concepts/control-data-planes)）。所以出差中**連得上舊的裝置、連不上新裝置**，通常就是控制平面的問題。
+
+## 出發前先做的事（【推論】）
+
+最難處理的是人已經在當地、控制平面連不上，這時**新增裝置或重新登入可能都做不到**。出發前建議：
+
+- 確認每台出差要用的裝置都已登入，並到 Admin console 檢查 **node key 到期日**（預設 180 天，見〈[裝置核准、金鑰到期與 Tailnet Lock](/admin/device-security/)〉）。出差期間會到期的，先延長或停用到期。
+- 台灣端要連的裝置（家裡的 NAS、公司的 subnet router）確認在線，並先在台灣用另一台裝置測過 `tailscale ping`。
+- 不要把「出差時才第一次登入」當成計畫。能先在台灣完成登入、授權的，都先做好。
+- 存取規則只開需要的埠，見〈[ACL 與 Grants 入門](/admin/acl-grants/)〉。
+
+## 第一層：控制平面
+
+先看 `tailscale status` 有沒有健康警告：
+
+```sh
+tailscale status
+```
+
+【官方】再用原始碼內建的診斷指令直接測控制平面（v1.104.7 的 `cmd/tailscale/cli/debug.go`）：
+
+```sh
+tailscale debug ts2021 --verbose
+```
+
+它會對 `controlplane.tailscale.com` 取得公鑰、再嘗試建立 ts2021 協定連線，逐步印出每一步（有設定 HTTP 代理時會印出使用的代理）。判讀：
+
+- **全部成功**：控制平面可達，問題在下面兩層。
+- **取公鑰就失敗**（逾時、連線被重設、TLS 錯誤）：本機到控制平面的 HTTPS 不通。【推論】先排除本機問題：換網路（飯店 Wi-Fi 換手機熱點）、關掉其他 VPN 或代理後重測。
+- **偶爾成功偶爾失敗**：【社群】GreatFire 的 `tailscale.com` 頁面列出多個子網域，其中 `https://controlplane.tailscale.com` 被標為「不穩定」，不是穩定可達或穩定被擋（[GreatFire 的紀錄](https://en.greatfire.org/tailscale.com)），這只是某個時間點的快照，不可當作現況。
+
+登入卡住時，可以先在**能連上的網路**完成登入，再帶著已登入的裝置過去。【官方】`tailscale debug ts2021` 另有 `--ace` 參數可指定備用的連線路徑，用法與適用情境官方說明有限，本文不展開、作者也沒有驗證。
+
+## 第二層：直連與 DERP
+
+控制平面通了，才看裝置之間的連線。先在**出差的裝置**上：
+
+```sh
+tailscale netcheck
+tailscale ping <台灣那台裝置的名稱>
+```
+
+`netcheck` 與 `ping` 欄位的完整判讀見〈[用 tailscale netcheck 與 tailscale ping 診斷連線](/troubleshooting/netcheck-and-ping/)〉。針對這個情境，重點是：
+
+| 觀察到的結果                               | 代表什麼                   | 下一步                                                     |
+| ------------------------------------------ | -------------------------- | ---------------------------------------------------------- |
+| `UDP: false`                               | 當地網路擋 UDP，不可能直連 | 只能依賴 DERP，看下面                                      |
+| `DERP latency` 有數字，`Nearest DERP` 有值 | DERP 可達，能走中繼        | `ping` 若顯示 `via DERP`，是正常的備援路徑                 |
+| `DERP latency` 全空                        | 連 DERP 都量不到           | 下一節：DERP 層                                            |
+| `ping` 顯示 `via DERP(hkg)` 然後變成直連   | 先走中繼、之後打洞成功     | 正常，直連後延遲通常下降                                   |
+| `ping` 一直 `via DERP`，延遲數百毫秒       | 只能走中繼                 | 見〈[直連與 DERP 中繼](/troubleshooting/direct-vs-derp/)〉 |
+
+【官方】Tailscale 官方 DERP 清單**包含香港**，作者沒有在官方文件上找到中國大陸的 DERP 區域。所以出差時最近的 DERP 多半是香港、東京或新加坡等；實際延遲與可達性取決於當地網路到這些地方的路徑，作者沒有實測。
+
+## 第三層：DERP 中繼
+
+【官方】DERP 走 TCP 443（HTTPS），在只允許 HTTPS 出去的網路下是最後的備援。`netcheck` 的 `DERP latency` 欄位可以看每個區域是否量得到：
+
+- 只有某些區域量不到：不影響使用，連得到的區域就會被當作 `Nearest DERP`。
+- **全部都量不到**，但控制平面通：這個網路可能擋住所有官方 DERP。【推論】此時仍有兩條路：換網路（例如行動網路漫遊的出口與飯店 Wi-Fi 不同）試試；或下一節自架 DERP。
+- `UDP: true` 但 `ping` 一直走 DERP：問題在直連（NAT 類型），不是 DERP，見台灣端 [台灣 ISP 與 NAT](/troubleshooting/taiwan-isp-nat/) 的檢查，兩端都要看。
+
+## 自架 DERP 的選項與限制
+
+如果官方 DERP 不穩，可以自架 DERP 讓出差的裝置多一條路。完整步驟見〈[自架 DERP](/features/custom-derp/)〉，針對這個情境的限制要知道：
+
+- 【官方】自架 DERP 要有**公開 IP、網域與有效憑證**，開 TCP 443（HTTPS）、TCP 80（憑證用）與 UDP 3478（STUN），不能在 NAT 或負載平衡器後面。
+- 【官方】自架 DERP 只負責**中繼**；**控制平面**還是 Tailscale 的伺服器，自架 DERP 幫不上控制平面連不上的問題。
+- 【推論】放在哪裡才有用，取決於出差地能連到哪裡。放在台灣、香港或日本，延遲與可達性都不同；你也沒辦法在出發前確認從當地能不能連得到那台機器。
+- 【官方】自架 DERP 不支援裝置分享等跨 tailnet 功能；官方立場是大多數情況不需要，且 Peer Relay（UDP）是另一個選項。
+- **這不是保證可用的做法**。作者無法在當地測試；當地網路若對你的網域或 IP 另有限制，自架一樣會失敗。
+
+如果你完全不想依賴 Tailscale 的控制平面，另一個選項是自架 [Headscale](/getting-started/headscale/)（第三方開源的控制平面實作），但這是整個控制平面的替換，維運成本與相容性限制都比自架 DERP 高，本文不展開。
+
+## 常見問題
+
+- **在中國可以用 Tailscale 嗎？** 【官方】Tailscale 沒有針對中國的特別說明或保證。是否連得上取決於當地網路、時間與你的裝置，作者無法實測。另請自行確認當地對 VPN 使用的法規。
+- **以前連得上，這次連不上，是 Tailscale 壞了嗎？** 先用 `tailscale debug ts2021` 與 `tailscale netcheck` 判斷是哪一層。同一個網路在不同時間的結果可能不同。
+- **已經連線的裝置突然斷了？** 【官方】控制平面不可用不會中斷既有連線，但 node key 到期後就會斷，要重新登入。先檢查 Admin console 是否顯示 key 已過期。
+- **可以先在台灣設好一個 exit node 帶出去用嗎？** 這是另一種用途（走台灣出口上網），不屬本文範圍，法規與風險也不同；一般連回台灣的裝置，用 [subnet router](/features/subnet-router/) 或直接連對方的 Tailscale 位址即可。
+- **手機也能用同樣的方法診斷嗎？** 手機 App 沒有 `debug ts2021` 這類指令；作者沒有驗證各平台 App 能看到哪些連線資訊，可先從 Admin console 的 Machines 頁面確認那台裝置的在線狀態與 key 是否到期。
+- **該回報給 Tailscale 嗎？** 可以用 [`tailscale bugreport`](/troubleshooting/netcheck-and-ping/#回報問題tailscale-bugreport) 產生識別碼，連同診斷結果給官方支援；官方是否能針對特定地區處理，作者不確定。
+
+## 參考資料
+
+- [控制平面與資料平面（Tailscale 官方）](https://tailscale.com/docs/concepts/control-data-planes)
+- [DERP servers（Tailscale 官方）](https://tailscale.com/docs/reference/derp-servers)
+- [Custom DERP servers（Tailscale 官方）](https://tailscale.com/docs/reference/derp-servers/custom-derp-servers)
+- [Tailscale 原始碼：`cmd/tailscale/cli/debug.go`（`debug ts2021`）](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/debug.go)
+- [Tailscale 原始碼：`net/netcheck`](https://github.com/tailscale/tailscale/tree/main/net/netcheck)
+- [GreatFire：tailscale.com 的存取紀錄（第三方量測，僅供參考）](https://en.greatfire.org/tailscale.com)
