@@ -30,7 +30,7 @@ spec:
       - "10.42.0.0/16"
 ```
 
-欄位 `subnetRouter.advertiseRoutes` 是 CIDR 清單。k3s 預設的 Pod CIDR 是 `10.42.0.0/16`、Service CIDR 是 `10.43.0.0/16`，兩個都可以放進清單。建立後到 [Machines](https://console.tailscale.com/admin/machines) 核准路由，或在 ACL 用 `autoApprovers` 自動核准（見下方）。核准之後，Linux 用戶端還要開 `--accept-routes` 才會接受這條路由。subnet router 的概念見 [Subnet Router](/features/subnet-router/)。
+欄位 `subnetRouter.advertiseRoutes` 是 CIDR 清單。k3s 預設的 Pod CIDR 是 `10.42.0.0/16`、Service CIDR 是 `10.43.0.0/16`，兩個都可以放進清單。建立後到 [Machines](https://console.tailscale.com/admin/machines) 核准路由，或在 ACL 用 `autoApprovers` 自動核准（見下方）。核准之後，Linux 用戶端還要開 `--accept-routes` 才會接受這條路由。subnet router 的概念見 [Subnet Router](/features/subnet-router/)。反方向（讓叢集內的 Pod 連到 tailnet 或 subnet router 後面的裝置）是 [Egress](/platforms/kubernetes-operator/egress/) 的範圍。
 
 ### 當 exit node
 

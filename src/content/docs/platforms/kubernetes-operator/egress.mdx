@@ -1,0 +1,233 @@
+---
+title: Kubernetes operator Egress：讓 Pod 連到 tailnet 上的裝置
+description: 用 ExternalName Service 讓叢集內的 Pod 連到 tailnet 裝置：tailnet-fqdn 與 tailnet-ip 註解、subnet router 後面的 IP、IPv6、DNSConfig 與 RDS 反向用法。
+sidebar:
+  order: 1.5
+  label: Egress
+---
+
+叢集內的 Pod 要連到 tailnet 上的裝置（家裡的 NAS、公司的內網服務、另一個叢集……），不必替每個 Pod 裝 Tailscale：建一個 `type: ExternalName` 的 Service，用註解指定目標，operator 就會建立 egress 代理把流量轉過去，Pod 用一般的 Kubernetes Service 名稱連線即可。目標可以寫 MagicDNS 名稱或 tailnet IP；連 subnet router 後面的 IP 要多開 `acceptRoutes`；正式環境官方建議用 ProxyGroup 多副本。這篇涵蓋目標的兩種寫法、subnet router 後面的 IP、高可用、IPv6 目的地與叢集內的 MagicDNS 解析（DNSConfig），最後講反向用法——把雲端資料庫暴露給 tailnet。
+
+> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。註解名稱、欄位與預設值以 v1.104.7 的 `cmd/k8s-operator/` 與 `k8s-operator/api.md` 核對。範例以 k3s 叢集為對象（寫作時最新穩定版 v1.37.2+k3s1，Kubernetes v1.37）。
+
+## 運作方式
+
+egress 的核心是一個 `ExternalName` Service，扮演「叢集內的代理」：工作負載像連一般 Service 一樣連它，egress 代理再把流量經 tailnet 轉給目標裝置。
+
+- **目標寫法**：`tailscale.com/tailnet-fqdn` 註解寫 MagicDNS 名稱（例如 `db.example.ts.net`，目標 IP 變動時代理會自動更新）；`tailscale.com/tailnet-ip` 註解直接寫 tailnet IP。兩者**互斥**，只能設一個（v1.104.7 原始碼有 validate 檢查）。官方建議用 MagicDNS 名稱。
+- **獨立模式**：operator 建立一個 headless Service、一組 config／state Secret 與單副本 StatefulSet 的 egress 代理 Pod，再把 ExternalName Service 指到 headless Service。代理用 iptables／nftables 的 DNAT 把流量轉到 tailnet 目標。
+- **HA 模式**：加 `tailscale.com/proxy-group` 註解指向 `type: egress` 的 ProxyGroup，多個副本同時服務（見下方〈高可用〉一節）。
+- ExternalName Service 的 `spec.ports` 要**明確列出**所有要用的埠，只認 `port`、`protocol`、`name`，其他欄位沒作用；`externalName` 欄位會被 operator 覆寫，先寫個佔位值即可。
+
+## 連到 tailnet 裝置
+
+先建一個 `type: egress` 的 ProxyGroup：
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: ProxyGroup
+metadata:
+  name: egress-proxies
+spec:
+  type: egress
+  replicas: 2
+```
+
+再用 ExternalName Service 指向目標（ProxyGroup 的說明見 [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)）：
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: my-tailnet-device
+  annotations:
+    tailscale.com/tailnet-fqdn: "<裝置名稱>.<你的 tailnet>.ts.net"
+    tailscale.com/proxy-group: "egress-proxies"
+spec:
+  type: ExternalName
+  externalName: placeholder
+  ports:
+    - port: 80
+      protocol: TCP
+      name: http
+```
+
+`tailscale.com/tailnet-fqdn` 要寫完整的 MagicDNS 名稱，不能只寫主機名稱。等它就緒後，Pod 裡用 Kubernetes 的 DNS 名稱連線即可：
+
+```bash
+kubectl wait svc my-tailnet-device --for=condition=TailscaleEgressSvcReady=true --timeout=5m
+curl http://my-tailnet-device.default.svc.cluster.local
+```
+
+流量會在 ProxyGroup 的副本間輪流分配，一個 ProxyGroup 可以服務任意多個 egress Service。用 `tailscale.com/tailnet-ip` 的版本長這樣：
+
+```yaml
+annotations:
+  tailscale.com/tailnet-ip: "100.x.y.z"
+  tailscale.com/proxy-group: "egress-proxies"
+```
+
+兩個註解不能同時設。這個模式也能連 [Tailscale Services](/features/tailscale-services/)（tailnet 上的穩定 VIP）——寫法完全相同，`tailnet-fqdn` 填 Service 的 MagicDNS 名稱。注意 Pod **不能**直接用 tailnet IP（`100.x` 的 CGNAT 或 `fd7a` 的 ULA）連目標：要走這個 Service 的 ClusterIP，或配好下方〈DNSConfig〉一節後用 MagicDNS 名稱。
+
+## 連到 subnet router 後面的 IP
+
+目標不在 tailnet 上、而是在 subnet router 後面（例如家裡的 NAS、公司內網的資料庫）時，egress 代理必須先**接受廣告的路由**。建一個開 `acceptRoutes` 的 ProxyClass，再套到 egress ProxyGroup：
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: ProxyClass
+metadata:
+  name: accept-routes
+spec:
+  tailscale:
+    acceptRoutes: true
+---
+apiVersion: tailscale.com/v1alpha1
+kind: ProxyGroup
+metadata:
+  name: egress-proxies
+spec:
+  type: egress
+  replicas: 2
+  proxyClass: accept-routes
+```
+
+接著一樣用 ExternalName Service，`tailscale.com/tailnet-ip` 直接寫那個內網 IP：
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: my-subnet-target
+  annotations:
+    tailscale.com/tailnet-ip: "192.168.1.50"
+    tailscale.com/proxy-group: "egress-proxies"
+spec:
+  type: ExternalName
+  externalName: placeholder
+  ports:
+    - port: 80
+      protocol: TCP
+      name: http
+```
+
+subnet router 的路由照常要先在 Admin console 核准（或設 `autoApprovers`），概念見 [Subnet Router](/features/subnet-router/)。官方文件列的限制：這種寫法**只支援單一 IP，不支援網段範圍**。
+
+重疊網段的情境可以改用 4via6 名稱或合成 IPv6 位址（叢集要支援 IPv6），例如：
+
+```yaml
+annotations:
+  tailscale.com/tailnet-fqdn: "10-1-0-5-via-7.<你的 tailnet>.ts.net"
+  # 或直接寫合成 IPv6：tailscale.com/tailnet-ip: "fd7a:115c:a1e0:b1a:0:7:a01:5"
+  tailscale.com/proxy-group: "egress-proxies"
+```
+
+4via6 名稱的格式是 `<IPv4-用連字號>-via-<siteID>`，合成位址可用 `tailscale debug via <siteID> <IPv4>` 產生（見 [Connector 子頁](/platforms/kubernetes-operator/connector/)的 4via6 一節）。
+
+## 高可用：ProxyGroup type: egress
+
+獨立模式的 egress 只有一個代理 Pod，重啟會短暫中斷。官方建議正式環境用 ProxyGroup（`type: egress`）做多副本。HA 模式的資料路徑和獨立模式不同：
+
+1. operator 為每個 egress 目標建立一組 ClusterIP Service 與 EndpointSlice，ExternalName Service 上定義的每個 port，對應到 ClusterIP Service 上**隨機分配**的 port。
+2. port 對應表寫在 egress ConfigMap（建立 ProxyGroup 時一併建立），掛進所有 ProxyGroup Pod——每個代理靠它知道「哪個進來 port 轉到哪個 tailnet 目標」。
+3. ExternalName Service 被指到 ClusterIP Service；工作負載連過來後，kube-proxy 依 EndpointSlice 把流量送到 ProxyGroup Pod，代理再 DNAT 轉到 tailnet。
+
+HA egress 支援 graceful failover：代理 Pod 被終止時，進行中的連線會自動排空到其他副本（設了自訂的 `TS_LOCAL_ADDR_PORT` 環境變數會讓這項失效，見 [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)）。
+
+## IPv6 目的地
+
+官方 1.102 部落格宣告 egress 開始支援 IPv6 目的地（原本只有 IPv4 是合法目標）；v1.104.7 的 [IPv6 參考頁](https://tailscale.com/docs/kubernetes-operator/reference/ipv6)列出支援矩陣：獨立與 ProxyGroup 兩種 egress 都支援 IPv6。前提是——若目標**只有 IPv6 可達**（包含 4via6 位址），叢集本身要支援 IPv6 網路（dual-stack）。
+
+## DNSConfig：讓叢集內解析 MagicDNS 名稱
+
+叢集內的 Pod 預設**解析不到** `.ts.net` 名稱。當 egress 目標走 HTTPS、TLS 憑證是發給 MagicDNS 名稱時（例如 `my-database.<tailnet>.ts.net`），工作負載必須用那個名稱連線，憑證驗證才會過——這時用 `DNSConfig` 在叢集內建一個 nameserver：
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: DNSConfig
+metadata:
+  name: ts-dns
+spec:
+  nameserver:
+    image:
+      repo: tailscale/k8s-nameserver
+      tag: unstable
+```
+
+映像檔 `repo` 與 `tag` 的預設值就是 `tailscale/k8s-nameserver` 與 `unstable`（v1.104.7 `api.md`）。nameserver 跑起來後，`status.nameserver.ip` 會寫入它的 ClusterIP：
+
+```bash
+kubectl get dnsconfig ts-dns -o jsonpath='{.status.nameserver.ip}'
+```
+
+再把 `.ts.net` 的查詢導到它：編輯 CoreDNS 的 ConfigMap，加一個 stub domain，然後重啟 CoreDNS：
+
+```
+ts.net:53 {
+    errors
+    cache 30
+    forward . <nameserver-ip>
+}
+```
+
+```bash
+kubectl rollout restart deployment coredns -n kube-system
+```
+
+nameserver 會把 tailnet 裝置的 MagicDNS 名稱對應到叢集內 egress 代理的 Pod IP（Ingress 代理的 `*.ts.net` 名稱也會解析，但 Ingress 要另加 `tailscale.com/experimental-forward-cluster-traffic-via-ingress` 註解，見 [Ingress 子頁](/platforms/kubernetes-operator/ingress/)）。驗證：
+
+```bash
+kubectl run -it --rm dns-test --image=busybox -- nslookup <裝置>.<你的 tailnet>.ts.net
+```
+
+`DNSConfig` 是 singleton——一個叢集只能有一個。用 `kube-dns` 的叢集（部分 GKE 設定）改 stub domain 的方式見官方 GKE 文件。MagicDNS 名稱的來龍去脈見 [MagicDNS](/features/magicdns/)。
+
+## 反向用法：把雲端資料庫暴露給 tailnet
+
+同一個 ExternalName Service 也可以反著用：把叢集外的雲端服務（例如 AWS RDS）接給 tailnet。只要服務的 DNS 名稱在叢集內解析得到，就建一個 ExternalName Service，加 `tailscale.com/expose: "true"` 註解、`externalName` 寫服務的 DNS 名稱：
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: my-rds
+  annotations:
+    tailscale.com/expose: "true"
+spec:
+  type: ExternalName
+  externalName: my-rds.eu-central-1.rds.amazonaws.com
+```
+
+operator 會為它建立**對外的**代理節點（這條路徑其實是 [Ingress 子頁](/platforms/kubernetes-operator/ingress/)的 L3 做法）。代理的 MagicDNS 名稱可用 [view-secret](https://github.com/elsesiy/kubectl-view-secret) 這個 kubectl 外掛從 Secret 讀出（`device_fqdn` 欄位），之後 tailnet 上的裝置就能用那個名稱當資料庫主機連線：
+
+```bash
+psql -h ${rds_magic_dns_name} -U postgres
+```
+
+任何 TCP 協定（PostgreSQL、MySQL、Redis）都能用。operator 每 10 分鐘重新解析後端服務的 IP 並更新代理規則；若代理的防火牆用 nftables 模式，只會轉到 DNS 解析出的**第一個** IP（官方文件註明）。沒有 DNS 名稱、或想把整個 CIDR 暴露給 tailnet 時，改用 [Connector 子頁](/platforms/kubernetes-operator/connector/)的 subnet router 廣告網段。
+
+## 常見問題
+
+- **目標要寫哪個註解？** `tailscale.com/tailnet-fqdn`（MagicDNS 名稱）或 `tailscale.com/tailnet-ip`（tailnet IP）二選一，不能同時設；官方建議用名稱。官方 [Egress 總覽頁](https://tailscale.com/docs/kubernetes-operator/egress)的文字寫成 `tailscale.com/tailnet-target-ip`，與同份文件的實作指南和 v1.104.7 原始碼（`cmd/k8s-operator/sts.go`）不符；`tailnet-target-ip` 這個名稱不存在，寫錯時 operator 不會報錯，請以 `tailnet-ip` 為準。
+- **連不到 subnet router 後面的 IP？** 檢查 ProxyClass 有沒有開 `tailscale.acceptRoutes`、路由有沒有在 Admin console 核准。
+- **ExternalName Service 的 ports 要怎麼寫？** 明確列出所有要用的埠；只認 `port`、`protocol`、`name`。
+- **Pod 能直接用 tailnet IP 連目標嗎？** 不能（官方註明 Pod 無法用 tailnet 的原始 IP 直連目標）；走 Service 的 ClusterIP，或配 DNSConfig 後用 MagicDNS 名稱。
+- **正式環境要用 HA 嗎？** 官方建議；HA egress 有 graceful failover。
+- **叢集內解析不到 `.ts.net`？** 建 DNSConfig + 在 CoreDNS 加 `ts.net` stub domain；DNSConfig 一個叢集只能有一個。
+- **反過來要把雲端服務接給 tailnet？** ExternalName Service 加 `tailscale.com/expose: "true"`（或 Connector 的 subnet router 廣告 CIDR）。
+
+## 參考資料
+
+- [Access tailnet resources from your cluster with Egress（官方文件）](https://tailscale.com/docs/kubernetes-operator/egress)
+- [Access a tailnet device from your Kubernetes cluster（官方文件）](https://tailscale.com/docs/kubernetes-operator/egress/access-tailnet-service)
+- [Access an IP address behind a subnet router（官方文件）](https://tailscale.com/docs/kubernetes-operator/egress/access-ip-behind-subnet-router)
+- [Enable MagicDNS resolution in your cluster（官方文件）](https://tailscale.com/docs/kubernetes-operator/egress/enable-magicdns-resolution)
+- [Expose Amazon RDS to your tailnet（官方文件）](https://tailscale.com/docs/kubernetes-operator/egress/expose-rds-to-tailnet)
+- [Use DNSConfig for in-cluster MagicDNS resolution（官方文件）](https://tailscale.com/docs/kubernetes-operator/concepts/dnsconfig)
+- [IPv6 support for the Tailscale Kubernetes Operator（官方文件）](https://tailscale.com/docs/kubernetes-operator/reference/ipv6)
+- [Tailscale 原始碼 `cmd/k8s-operator/` 與 `k8s-operator/api.md`（v1.104.7）](https://github.com/tailscale/tailscale/tree/v1.104.7)
+- [Subnet Router](/features/subnet-router/)
+- [MagicDNS](/features/magicdns/)
+- [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)
+- [Connector](/platforms/kubernetes-operator/connector/)
+- [Ingress](/platforms/kubernetes-operator/ingress/)
