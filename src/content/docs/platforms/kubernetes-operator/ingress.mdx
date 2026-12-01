@@ -93,7 +93,7 @@ spec:
 ```
 
 - `tls.hosts` 的第一個值決定 tailnet 主機名稱（取第一個標籤），上例會得到 `my-app.<你的 tailnet>.ts.net`，透過 `https://my-app.<你的 tailnet>.ts.net` 存取。跑 `kubectl get ingress my-app`，`ADDRESS` 欄位會顯示完整的 MagicDNS 名稱。
-- 底層是 [Tailscale Serve](/features/serve/)：代理 Pod 內跑 `tailscaled`，operator 直接呼叫它的 local API `SetServeConfig` 設定 Serve，不是執行 `tailscale serve` CLI。轉發、HTTPS 的運作和一般 Serve 相同，但一切由 operator 代管。
+- 底層是 [Tailscale Serve](/features/serve/)：代理 Pod 內跑 `tailscaled`，operator 只產生 Serve 設定，由代理 Pod 內的 containerboot 透過 `tailscaled` 的 local API `SetServeConfig` 套用，不是執行 `tailscale serve` CLI。轉發、HTTPS 的運作和一般 Serve 相同，但一切由 operator 代管。
 - operator 會**自動**向 Let's Encrypt 申請 `*.ts.net` 的 TLS 憑證，你不需要建立 Secret。前提是 tailnet 要先[開啟 HTTPS](/features/https-certificates/)，否則憑證不會簽發。憑證的額度與限速見下方〈Let's Encrypt 憑證與速率限制〉。
 - 預設只開 443。要讓 HTTP 自動跳 HTTPS，加 `tailscale.com/http-redirect: "true"` 註解（會另開 80 埠）。
 - 想公開到網際網路（不必裝 Tailscale 就能連），加 `tailscale.com/funnel: "true"` 註解，見下方〈用 Funnel 公開到網際網路〉與 [Tailscale Funnel](/features/funnel/)。
@@ -210,6 +210,7 @@ HA 模式有一個重要差異：存取控制的對象不再是代理節點，�
 
 - ACL 要加 services 的 `autoApprovers`，讓 `tag:k8s` 自己核准自己（見 [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)）。
 - grants 的 `dst` 要對準 Tailscale Service 的 `svc:` 名稱，或 `tailscale.com/tags` 註解設定的 tag——**不是** `tag:k8s` 代理節點。
+- Kubernetes 端的 RBAC 也不同：官方註明 Ingress 的 ProxyGroup Pod 需要額外權限（例如建立 Tailscale Service），細節見[官方 RBAC 文件](https://tailscale.com/docs/kubernetes-operator/reference/rbac)，裝完才發現權限不足會來回很多次。
 
 ## 常見問題
 
