@@ -1,0 +1,133 @@
+---
+title: 用 GitHub 管理 policy：gitops-acl-action
+description: 把 tailnet policy file 放進 GitHub：PR 時自動驗證並跑 tests、合併後自動套用，說明憑證與 scope、workflow 範例、手動修改的陷阱與回滾做法
+sidebar:
+  order: 2.7
+  label: GitOps 管理 policy
+---
+
+`tailscale/gitops-acl-action` 是 Tailscale 官方的 GitHub Action，能讓 **Git repo 成為 tailnet policy file 的唯一來源**：開 PR 時把檔案送去 Tailscale 驗證語法並執行 `tests`（`action: test`），合併到 `main` 後再自動套用（`action: apply`）。好處是每次改 ACL 都有 diff、審查與紀錄，改壞了用 GitHub 的 revert 就能回到上一版。憑證建議用 OAuth client 或 federated identity，不要用 90 天就過期的 API key。
+
+> 本文依 2026 年 12 月的 `gitops-acl-action` v1.5.2（2026 年 4 月發布）、`gitops-pusher` 原始碼（Tailscale v1.104.7 的 `cmd/gitops-pusher`）與 Tailscale 官方文件整理，以 Tailscale v1.104 為準。**作者沒有用自己的 tailnet 完整跑過這條流程**；API 行為是對照原始碼與官方文件，實際設定請以你的 tailnet 為準。
+
+## 它做了什麼
+
+Action 本身只是一層包裝（`action.yml`）：先檢查憑證、裝 Go、需要時向 GitHub 取 OIDC token，然後執行 Tailscale 開源的 [`gitops-pusher`](https://github.com/tailscale/tailscale/tree/main/cmd/gitops-pusher)。兩種動作的行為，來自 `gitops-pusher.go` 原始碼：
+
+| `action` | 呼叫的 API                                      | 效果                                               |
+| -------- | ----------------------------------------------- | -------------------------------------------------- |
+| `test`   | `POST /api/v2/tailnet/{tailnet}/acl/validate`   | 驗證 policy 語法並執行 `tests`，**不改動** tailnet |
+| `apply`  | `POST /api/v2/tailnet/{tailnet}/acl`（帶 ETag） | 驗證通過才套用，tests 失敗則 API 拒絕、不會生效    |
+
+兩者都會先讀取線上目前 policy 的 ETag；若本地檔案（經 `hujson.Format` 格式化後的 SHA-256）與線上一致，就直接結束、什麼都不做。
+
+## 準備憑證：OAuth client 或 federated identity
+
+Action 的輸入（`action.yml`）有三種憑證組合，**只能擇一**，混用會直接失敗：
+
+| 方式                                    | 輸入                               | 特性                                           |
+| --------------------------------------- | ---------------------------------- | ---------------------------------------------- |
+| Federated identity（workload identity） | `oauth-client-id` + `audience`     | 沒有長效 secret，用 GitHub 發的短效 OIDC token |
+| OAuth client                            | `oauth-client-id` + `oauth-secret` | 要把 secret 存進 GitHub Secrets                |
+| API key                                 | `api-key`                          | 綁個人、**90 天到期**，要自己輪替              |
+
+OAuth client 與 federation 的概念、建立步驟見〈[OAuth client：給 CI、operator 與雲端 agent 用的憑證](/admin/oauth-clients/)〉。這裡只需要記得 **scope**：
+
+- Action 的 README 與官方文件都要求憑證有 policy 檔相關的 scope。官方 GitOps 頁面說明：`policy_file:read` 足以讀取與驗證（`test`），要**修改**（`apply`）則需要 `policy_file`。
+- 依官方 Trust credentials 的 scope 表，`policy_file:read` 旁邊註明 `devices:posture_attributes:read` 與 `devices:core:read` 也是使用該 scope 時需要的；實際是否缺一不可，作者沒有逐一驗證，若 API 回 403，先補這兩個 scope。`policy_file`（寫入）那一列寫的則是 `devices:posture_attributes`（不是 `:read`）與 `devices:core:read`，`apply` 遇到 403 時要對照這一列。
+- **最小權限做法**：分成兩個憑證，PR 的 `test` 用只有讀取權限的，合併後的 `apply` 才用能寫入的，並且限制只有 `main` 分支能用寫入的那個（federated identity 的 subject 可以鎖定 repo 與分支，見 OAuth client 一文）。這是作者的建議，不是官方要求。
+- 不要為了省事勾 `all`，那會讓 repo 被攻破時整個 tailnet 都被接管。
+
+## 設定 repo 與 workflow
+
+1. 建一個**私人** repo（policy 內有使用者 email 等個資，官方文件特別強調要 private）。
+2. 把 Admin console 的 Access controls 內容複製成 repo 根目錄的 `policy.hujson`（路徑不同的話，在 `with:` 加 `policy-file`）。
+3. 在 repo 的 Actions secrets 建立 `TS_TAILNET`、`TS_OAUTH_ID`，以及 `TS_AUDIENCE`（federated identity）或 `TS_OAUTH_SECRET`（OAuth client）。tailnet 名稱可在 Admin console 的 General 頁面找到。
+4. 新增 `.github/workflows/tailscale.yml`，下面是 federated identity 版本（改自 Action README）：
+
+```yaml
+name: Sync Tailscale ACLs
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  acls:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # federated identity 必須，讓 Action 向 GitHub 要 OIDC token
+    steps:
+      - uses: actions/checkout@v6
+
+      # 用來偵測有人在 Admin console 手動改過 policy（見下一節）
+      - name: Fetch version-cache.json
+        uses: actions/cache@v5
+        with:
+          path: ./version-cache.json
+          key: version-cache.json-${{ github.run_id }}
+          restore-keys: |
+            version-cache.json-
+
+      - name: Deploy ACL
+        if: github.event_name == 'push'
+        uses: tailscale/gitops-acl-action@v1
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tailnet: ${{ secrets.TS_TAILNET }}
+          action: apply
+
+      - name: Test ACL
+        if: github.event_name == 'pull_request'
+        uses: tailscale/gitops-acl-action@v1
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tailnet: ${{ secrets.TS_TAILNET }}
+          action: test
+```
+
+用 OAuth client 的話，把兩個步驟的 `audience` 換成 `oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}`，並且可以拿掉 `id-token: write`。
+
+建議再到 repo 的 **branch protection** 把這個 workflow 的檢查設為合併的必要條件，並要求至少一位審查者核准：這樣 tests 沒過、沒人看過的 policy 就進不了 `main`。Fork 來的 PR 預設拿不到 secrets（GitHub 的行為），所以私人 repo 內部協作最單純。
+
+## 用 tests 擋掉壞規則
+
+Action 的價值有一半在 `tests`：policy 裡的 `tests` 區段會在 `test` 與 `apply` 時都被執行，沒通過就失敗。tests 的寫法與限制見〈[ACL 與 Grants 入門](/admin/acl-grants/#用-tests-防止改壞)〉。實務上建議：
+
+- 每改一條規則，就在同一個 PR 補一則 `accept` 與一則 `deny`，PR 的檢查會告訴你「該連得到的連得到、不該連的連不到」。
+- 失敗時 Action 會用 GitHub 的錯誤語法（`::error file=...,line=...`）把訊息標在 `policy.hujson` 的對應行（`gitops-pusher` 預設 `--github-syntax=true`，且在驗證訊息帶行號時會這樣輸出）。
+
+## 避免手動修改被覆蓋
+
+這條流程的關鍵限制：**Admin console 手動改的內容不會同步回 Git**，下一次 `apply` 會把它覆蓋掉（官方文件明寫）。兩個對策：
+
+1. **鎖住 Admin console 的編輯器**：官方的 Policy file management 頁面有 **Prevent edits in the admin console** 開關，並可填入 repo 網址（External reference）提醒其他管理員。需要 Owner、Admin 或 Network admin 權限；擁有編輯權的管理員仍可按 **Edit anyway** 緊急修改。舊的「在 policy 內寫程式碼註解來鎖定」做法已在 2025 年 6 月棄用，不再有效。
+2. **偵測手動修改**：`gitops-pusher` 會把上次套用的 ETag 存在 `version-cache.json`（所以 workflow 要有 cache 那一步）。若發現線上 policy 與快取不同，預設只**印出警告**（`policy file was modified externally`）然後照樣覆蓋；程式有 `--fail-on-manual-edits` 旗標可以改成失敗，但 `action.yml` 並沒有把它開放成輸入，要用得自己改成直接執行 `gitops-pusher`（作者沒有驗證）。
+
+## 回滾
+
+- **最近一次改壞**：用 GitHub 的 **Revert** 按鈕對那個合併的 PR 開一個 revert PR，通過檢查合併後，`apply` 會把 policy 還原。官方文件就是這樣建議的。
+- **來不及等 CI**：到 Admin console 按 **Edit anyway** 直接改，或用 **Configuration logs** 還原之前的版本（見 [ACL 與 Grants 入門](/admin/acl-grants/)）。但事後一定要把同樣的內容回寫進 Git，否則下一次 `apply` 會再把它蓋回去。
+- **完全停用 GitOps**：關掉 **Prevent edits in the admin console**、刪除 External reference，撤銷相關的 OAuth client 或 API key，並封存 repo。
+
+## 常見問題
+
+- **一定要用這個 Action 嗎？** 不用。官方明說可以自己寫 workflow 或用其他 CI，核心是 `gitops-pusher`，它只是呼叫 Tailscale API。
+- **為什麼 `apply` 沒有任何動作？** 本地檔案與線上 policy 內容相同（格式化後的雜湊一致）時，Action 會印出「no update needed」直接結束，這是正常的。
+- **API key 要怎麼管？** 它 90 天到期、沒有自動續期，要自己在 GitHub 更新 `TS_API_KEY`；用 OAuth client 或 federated identity 就沒有這個問題。
+- **policy 檔可以放在公開 repo 嗎？** 不建議。官方文件指出 policy 內有使用者 email 等個資，要放私人 repo。
+- **Pull request 從 fork 來會怎樣？** GitHub 預設不給 fork 的 PR 使用 secrets，`test` 步驟會因為沒有憑證而失敗（GitHub 的行為，作者沒有實測）。
+- **除了 ACL 還能管別的設定嗎？** 這個 Action 只處理 policy file 本身（含其中的 grants、tests、tagOwners、autoApprovers 等區段）。裝置、DNS 等其他設定不在範圍內。
+
+## 參考資料
+
+- [GitOps for Tailscale with GitHub Actions（Tailscale 官方）](https://tailscale.com/docs/integrations/github/gitops)
+- [tailscale/gitops-acl-action（GitHub）](https://github.com/tailscale/gitops-acl-action)
+- [Tailscale 原始碼：`cmd/gitops-pusher`](https://github.com/tailscale/tailscale/tree/main/cmd/gitops-pusher)
+- [Trust credentials 的 scope 說明（Tailscale 官方）](https://tailscale.com/docs/reference/trust-credentials)
+- [GitHub：Reverting a pull request](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/reverting-a-pull-request)
