@@ -157,7 +157,7 @@ Kubernetes group 名稱不必事先建立，綁了 ClusterRole 就生效。`syst
 
 官方 Recorder 頁公告：Tailscale **已不再透過 `tsrecorder` 提供** Kubernetes operator 的 session recording，既有使用者的支援排定在 **2027 年 8 月**結束，改請使用 [Tailscale PAM](/features/tailscale-pam/) 或聯絡業務。
 
-僅供現有用戶參考，舊功能長這樣：proxy 可錄製 `kubectl exec`、`debug`、`attach`、`run` 的工作階段（含指令、stdout／stderr、Pod 與容器資訊、使用者的 Tailscale 身分；`stdin` 不錄，避免密碼入檔）；`Recorder` CRD 在叢集內部署 `tsrecorder`（預設 ephemeral 儲存、生產用 S3）；grant 的 `tailscale.com/cap/kubernetes` 加 `recorder` 與 `enforceRecorder`（recorder 掛了時封鎖連線）。`tsrecorder` 本身的部署與設定見 [Tailscale SSH 工作階段錄影](/features/ssh-session-recording/)，錄影與稽核的替代方案是 [Tailscale PAM](/features/tailscale-pam/)。
+僅供現有用戶參考，舊功能長這樣：proxy 可錄製 `kubectl exec`、`debug`、`attach`、`run` 的工作階段（含指令、stdout／stderr、Pod 與容器資訊、使用者的 Tailscale 身分；`stdin` 不錄，避免密碼入檔）；`Recorder` CRD 在叢集內部署 `tsrecorder`（預設 ephemeral 儲存、生產用 S3）；grant 的 `tailscale.com/cap/kubernetes` 加 `recorder` 與 `enforceRecorder`（recorder 掛了時封鎖連線；預設是 fail open，recorder 連不上時連線照常放行、只是沒有錄影，稽核場景要自己開 `enforceRecorder: true`）。`tsrecorder` 本身的部署與設定見 [Tailscale SSH 工作階段錄影](/features/ssh-session-recording/)，錄影與稽核的替代方案是 [Tailscale PAM](/features/tailscale-pam/)。
 
 ## 常見問題
 
