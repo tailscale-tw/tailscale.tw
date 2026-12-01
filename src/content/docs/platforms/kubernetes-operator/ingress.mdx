@@ -103,6 +103,10 @@ spec:
 標準 Ingress 的 `spec.defaultBackend` 也支援：operator 把它對應到 Serve 設定的 `/` 路徑，當成沒有其他路徑規則命中時的後端。寫法與一般後端相同：
 
 ```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: my-app
 spec:
   ingressClassName: tailscale
   defaultBackend:
@@ -115,9 +119,10 @@ spec:
         - my-app
 ```
 
-v1.104.7 的 `cmd/k8s-operator/ingress.go`（第 371 行）先以 `addIngressBackend(ing.Spec.DefaultBackend, "/")` 把 `defaultBackend` 註冊成 `/`，再依序加入各 rule 的 path；ProxyGroup 型 Ingress（`ingress-for-pg.go`）呼叫同一支 `handlersForIngress`，所以兩種模式都吃。細節：
+v1.104.7 的 `cmd/k8s-operator/ingress.go` 的 `handlersForIngress` 先以 `addIngressBackend(ing.Spec.DefaultBackend, "/")` 把 `defaultBackend` 註冊成 `/`，再依序加入各 rule 的 path；ProxyGroup 型 Ingress（`ingress-for-pg.go`）呼叫同一支 `handlersForIngress`，所以兩種模式都吃。細節：
 
 - 與 `rules` 並存時，`defaultBackend` 的 `/` 先註冊、rule 的 path 後覆蓋：某條 rule 的 path 剛好是 `/` 時以該 rule 為準，其餘請求由 `defaultBackend` 接住。
+- rule 若帶 `host`，必須等於 TLS host（`tls.hosts` 的第一個值），否則該 rule 會被忽略，並發出 `InvalidIngressBackend` 事件（rule with host … ignored）。
 - 後端只能是 Service：寫 `resource` 後端不會生效，operator 只會發 `InvalidIngressBackend` 事件（backend is missing service）。
 - 埠的處理與一般後端相同：port 是 443 或埠名是 `https` 時以 `https+insecure://` 轉發（不驗證上游憑證），其餘用 `http://`。
 
