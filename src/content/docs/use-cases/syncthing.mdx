@@ -85,7 +85,7 @@ Syncthing 的同步用 `22000`：TCP 是一般連線，UDP 是 QUIC。`21027/UDP
 
 只有自己一個人用、不想設 tag 的話，也可以把 `src` 寫成自己的帳號、`dst` 寫成 `autogroup:self`（同一個人的所有裝置）；原則是**不要寫成 `*` 到 `*`**。tag 與規則寫法見 [Tags 與 Auth Keys](/admin/tags-auth-keys/) 和 [ACL 與 Grants](/admin/acl-grants/)。
 
-網頁管理介面保持預設的 `127.0.0.1:8384`。要遠端管理，用 [Tailscale Serve](/features/serve/) 發出去，或 SSH 轉發，不要改成 `0.0.0.0:8384` 再開給 tailnet。
+網頁管理介面保持預設的 `127.0.0.1:8384`。要遠端管理，用 [Tailscale Serve](/features/serve/) 發出去，或 SSH 轉發，不要改成 `0.0.0.0:8384` 再開給 tailnet。用 Serve 發出去時，管理員另外需要 grants 放行 `tcp:443` 才連得到，上面的範例只開了 `22000`。
 
 ## 與 Taildrive、Taildrop 怎麼選
 
