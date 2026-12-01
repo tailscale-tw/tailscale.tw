@@ -127,6 +127,7 @@ Hyper Backup 沒有 rest-server 那種嚴格的 append-only 模式，但異地�
 
 - **先確認直連**：異地備份要傳大量資料，如果兩邊之間走 DERP 中繼，吞吐量會受限、備份時間拉長。在來源機器上執行 `tailscale ping <對方>`，看到 `via DERP(...)` 代表走中繼。原因與改善方法見 [直連與 DERP 中繼](/troubleshooting/direct-vs-derp/)。
 - **頻寬**：異地備份的瓶頸通常是兩邊住家的**上傳**頻寬，尤其台灣常見上下行不對稱的寬頻。第一次完整備份量最大，可以先把機器帶回家、在區網完成初次備份，之後只同步增量。
+- **同步不是備份**：Syncthing 這類同步工具會把誤刪一併同步；它的 tailnet 設定見 [Syncthing 只走 tailnet](/use-cases/syncthing/)，但備份仍要另外做。
 - **定期驗證還原**：備份能不能用，要真的還原一次才知道。每隔一段時間從異地副本還原幾個檔案，確認沒壞。
 - **測試 grants 有沒有收斂**：用 [ACL / Grants 入門](/admin/acl-grants/) 提到的 `tests` 區段，寫下「來源連得到備份埠、連不到 22／管理埠」的測試，避免改壞規則。
 
