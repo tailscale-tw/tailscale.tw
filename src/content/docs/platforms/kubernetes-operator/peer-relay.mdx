@@ -57,7 +57,7 @@ kubectl get peerrelay my-relay
 ## 欄位一覽（v1.104.7）
 
 - **`replicas`**（預設 1）：副本數。每個副本都以自己的節點身分加入 tailnet、有自己的公開位址，一台掛了其他台接手。注意每個副本都有自己的 LoadBalancer Service——在雲端上是各自獨立計費的負載平衡器（AWS 上是各自的 EIP），官方提醒副本數按需求開，別開滿。
-- **`tags`**（預設 `tag:k8s`）／**`hostnamePrefix`**（副本編號會加在後面）／**`proxyClass`**（套用 ProxyClass 客製化）／**`tailnet`**（加入指定 tailnet，建立後不能改）——語意與其他 CRD 相同，見 [群組首頁](/platforms/kubernetes-operator/)與 [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)。
+- **`tags`**（預設 `tag:k8s`）／**`hostnamePrefix`**（副本編號會加在後面）／**`proxyClass`**（套用 ProxyClass 客製化）／**`tailnet`**（加入指定 tailnet，建立後不能改；多 tailnet 的設定見 [Workload identity 與多 tailnet](/platforms/kubernetes-operator/workload-identity/)）——語意與其他 CRD 相同，見 [群組首頁](/platforms/kubernetes-operator/)與 [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)。
 - **`service.port`**（預設 `41641`，1.104 起可改）：relay 監聽的 UDP 埠，LoadBalancer Service 對外用**同一個埠**——relay 廣告的是 `address:port`，負載平衡器不能改寫埠。改既有 PeerRelay 的埠會在 LB 更新期間短暫中斷。
 - **`service.annotations`**：替 LB Service 加的註解，套到所有副本。雲端之外的 LB controller（例如 MetalLB 指定 address pool）用它提供公開位址。
 - **`staticEndpoints`**（1.104 起）：一組 `address:port`（IPv6 加方括號），寫 NAT 或防火牆外側的位址，見下方〈公開位址怎麼來〉。

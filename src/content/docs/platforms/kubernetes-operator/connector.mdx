@@ -85,7 +85,7 @@ exit node 的概念見 [Exit Node](/features/exit-node/)。
 - app connector 的 egress IP **無法自動取得**，要到 Admin console 的 [Machines](https://console.tailscale.com/admin/machines) 頁面查。
 - 如果你是為了「可預測的 egress IP 才能進 SaaS 的 allowlist」，要自己確保叢集的對外流量真的都從那個固定 IP 出去（例如叢集出口加一台 NAT）。
 
-Connector 節點預設帶 `tag:k8s`，可用 `spec.tags` 覆寫；`replicas` 大於 1 時要用 `hostnamePrefix`（不能用 `hostname`）。若想讓 subnet route 或 exit node 自動核准，在 ACL 加：
+Connector 節點預設帶 `tag:k8s`，可用 `spec.tags` 覆寫；`replicas` 大於 1 時要用 `hostnamePrefix`（不能用 `hostname`）。`spec.tailnet` 可讓 Connector 加入指定的其他 tailnet（多 tailnet 的設定見 [Workload identity 與多 tailnet](/platforms/kubernetes-operator/workload-identity/)）。若想讓 subnet route 或 exit node 自動核准，在 ACL 加：
 
 ```json
 {

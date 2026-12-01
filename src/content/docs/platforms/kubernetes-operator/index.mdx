@@ -23,6 +23,7 @@ Tailscale 官方的 [Kubernetes operator](https://tailscale.com/kb/1236/kubernet
 - [ProxyGroup 與 ProxyClass：高可用與 proxy 客製化](/platforms/kubernetes-operator/proxygroup-proxyclass/)：多副本代理的高可用與共用、ProxyClass 客製化（labels、resources、metrics）、static endpoints 與 ProxyGroupPolicy。
 - [叢集內的 Peer Relay：PeerRelay CRD](/platforms/kubernetes-operator/peer-relay/)：在叢集內部署 Peer Relay，VPC／NAT 後面避免繞 DERP。
 - [多叢集：共用服務名稱](/platforms/kubernetes-operator/multi-cluster/)：多叢集共用 Tailscale Service、regional routing／MagicRoute 選路、service mirroring 與 ArgoCD。
+- [Workload identity 與多 tailnet](/platforms/kubernetes-operator/workload-identity/)：用 workload identity federation 取代 OAuth secret、Tailnet CRD 管理多個 tailnet 與 tag 規劃。
 
 ## 運作方式與架構
 
@@ -49,11 +50,11 @@ v1.104.7 的 operator 一共安裝八個 CRD：
 | [ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/) | 客製化 operator 建立的代理（StatefulSet 參數、metrics、Let's Encrypt staging、static endpoints 等）。                                                                         |
 | DNSConfig                                                           | 讓叢集內的 workload 能解析 tailnet 的 MagicDNS 名稱（見 [Egress](/platforms/kubernetes-operator/egress/)）。                                                                  |
 | Recorder                                                            | 部署 tsrecorder 節點錄製 SSH session。官方已停止提供 tsrecorder，既有用戶支援到 2027 年 8 月（見 [API server proxy](/platforms/kubernetes-operator/api-server-proxy/)）。     |
-| Tailnet                                                             | 指定 operator 使用的 tailnet 與憑證，一個 operator 可同時管理多個 tailnet 的資源。                                                                                            |
+| Tailnet                                                             | 指定 operator 使用的 tailnet 與憑證，一個 operator 可同時管理多個 tailnet 的資源（見 [Workload identity 與多 tailnet](/platforms/kubernetes-operator/workload-identity/)）。  |
 | PeerRelay（1.102 新增）                                             | 在叢集內跑 Peer Relay 節點，NAT 環境無法直連時改由它轉送（概念見 [Peer Relay](/features/peer-relay/)，用法見 [PeerRelay 子頁](/platforms/kubernetes-operator/peer-relay/)）。 |
 | ProxyGroupPolicy                                                    | 以 namespace 為單位，限定哪些 ProxyGroup 可以被該 namespace 的 Ingress／Service 使用。                                                                                        |
 
-Tailnet、ProxyGroupPolicy 的詳細用法會在後續文章補上。
+ProxyGroupPolicy 的詳細用法會在後續文章補上。
 
 ## 安裝
 
@@ -85,7 +86,7 @@ operator 需要 OAuth 憑證來呼叫 Tailscale API、替自己與代理節點�
 - **Devices > Core**
 - **Keys > Auth Keys**
 
-並在 **Tags** 選擇 **Add tags → `tag:k8s-operator`**。產生後記下 **Client ID** 與 **Client secret**（只顯示一次）。OAuth client 的運作見 [OAuth client](/admin/oauth-clients/)。
+並在 **Tags** 選擇 **Add tags → `tag:k8s-operator`**。產生後記下 **Client ID** 與 **Client secret**（只顯示一次）。OAuth client 的運作見 [OAuth client](/admin/oauth-clients/)。不想在叢集裡放長期密鑰，可以改用 workload identity federation，用叢集自己的 ServiceAccount token 認證（見 [Workload identity 與多 tailnet](/platforms/kubernetes-operator/workload-identity/)）。
 
 ### 3. 用 Helm 安裝
 
