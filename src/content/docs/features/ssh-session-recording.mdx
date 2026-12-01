@@ -96,7 +96,7 @@ docker run --name tsrecorder --rm -it \
 | `--hostname`                               | recorder 節點名稱，預設 `recorder`                                  |
 | `--access-key`／`--secret-key`／`--bucket` | 用 S3 存放時的 AWS 憑證與 bucket                                    |
 
-recorder 的 80 埠用來接收錄影，443 埠是網頁 UI。recorder 用 `tsnet` 加入 tailnet，所以跑 Docker 的主機**不必**是 tailnet 成員。使用 Tailscale 的 [Kubernetes operator](/platforms/kubernetes-operator/) 時，也可以改用 `Recorder` Custom Resource 部署。
+recorder 的 80 埠用來接收錄影，443 埠是網頁 UI。recorder 用 `tsnet` 加入 tailnet，所以跑 Docker 的主機**不必**是 tailnet 成員。使用 Tailscale 的 [Kubernetes API server proxy](/platforms/kubernetes-operator/api-server-proxy/) 時，也可以改用 `Recorder` Custom Resource 部署（同樣已停止提供給新使用者）。
 
 #### 3. 在 policy 開啟錄影
 

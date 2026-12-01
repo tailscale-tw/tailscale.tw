@@ -1,0 +1,182 @@
+---
+title: Kubernetes API server proxy：用 tailnet 身分跑 kubectl
+description: Tailscale 身分跑 kubectl：auth 與 noauth 模式、impersonation 與 RBAC、in-process 與 ProxyGroup 部署、kubeconfig 設定與已停止提供的錄影。
+sidebar:
+  order: 1.75
+  label: API server proxy
+---
+
+不想把 Kubernetes API server 開到公網、又想在 tailnet 裡跑 `kubectl`？operator 的 **API server proxy** 把 API server 接到 tailnet：預設的 **auth 模式**把「誰在連」帶進 Kubernetes（impersonation），配合標準 Kubernetes RBAC 就能用 Tailscale 身分控管權限；**noauth 模式**只負責安全連線、身分交給既有的雲端 IAM 等機制。開發用可以讓 proxy 跑在 operator 內（in-process），正式環境用 `type: kube-apiserver` 的 ProxyGroup 多副本。裝好後 `tailscale configure kubeconfig` 一條指令設定 kubectl。這篇涵蓋兩種模式、兩種部署方式、kubeconfig 與 RBAC；最後說明已停止提供的 kubectl 錄影。
+
+> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。Helm 值、`kubeAPIServer` 欄位與預設值以 v1.104.7 的 `cmd/k8s-operator/deploy/chart/values.yaml` 與 `k8s-operator/api.md` 核對。範例以 k3s 叢集為對象（寫作時最新穩定版 v1.37.2+k3s1，Kubernetes v1.37）。
+
+## auth 還是 noauth？
+
+- **auth（預設）**：proxy 依來源的 Tailscale 身分設定 Kubernetes 的 impersonation 標頭再轉發，你可以用標準 Kubernetes RBAC 控管權限。適合用自己的 Tailscale 身分當權限來源的團隊。
+- **noauth**：proxy 不加任何身分標頭，只提供 tailnet 到 API server 的安全通道；適合雲端 IAM（GKE、EKS、AKS）或已經有 authenticating proxy 的環境。
+
+官方警告：k3s 這類發行版預設用 client certificate 認證，而 noauth 模式**不轉送** client certificates——沒有雲端 IAM 這類外部認證機制時，請用 auth 模式。
+
+兩種模式都要求 tailnet 已[開啟 HTTPS](/features/https-certificates/)，並在 ACL 放行對 proxy 的 443（in-process 對準 `tag:k8s-operator`；ProxyGroup 要 80 與 443，見下方）。
+
+## 部署方式
+
+### in-process：跑在 operator 內
+
+最簡單的方式，proxy 和 operator 共用一個 Pod 的生命週期、單一副本。用 Helm 安裝時設 `apiServerProxyConfig.mode`（v1.104.7 chart 預設 `"false"`，不啟用）：
+
+```bash
+helm upgrade --install tailscale-operator tailscale/tailscale-operator \
+  --namespace=tailscale \
+  --create-namespace \
+  --set-string apiServerProxyConfig.mode="true" \
+  --wait
+```
+
+`mode` 設 `"true"` 是 auth 模式、`"noauth"` 是 noauth。用 static manifest 的話，把 operator Deployment 的 `APISERVER_PROXY` 環境變數設成 `"true"` 或 `"noauth"`。用戶端連的是 operator 自己的 tailnet 位址（預設 `tailscale-operator.<你的 tailnet>.ts.net`），operator 再把請求轉給 kube-apiserver。
+
+### 專用 ProxyGroup：`type: kube-apiserver`
+
+正式環境建議把 proxy 拆成獨立的 ProxyGroup，生命週期與 operator 分開、多副本高可用（ProxyGroup 的一般設定見 [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)）。auth 模式還需要：
+
+1. **impersonation 的 RBAC**：ProxyGroup 的 Pod 要有 impersonate 使用者的權限。Helm 設 `apiServerProxyConfig.allowImpersonation="true"`（v1.104.7 預設 `"false"`）來提供對應的 ClusterRole 權限；若已設過 `apiServerProxyConfig.mode`，權限已經在了，這步可省。
+2. **ACL**：放行對代理節點（`tag:k8s`）的 80 與 443，並加 services 的 `autoApprovers` 讓 ProxyGroup 能廣告 [Tailscale Services](/features/tailscale-services/)：
+
+   ```json
+   {
+     "grants": [
+       {
+         "src": ["tag:engineering"],
+         "dst": ["tag:k8s"],
+         "ip": ["tcp:80", "tcp:443"]
+       }
+     ],
+     "autoApprovers": {
+       "services": {
+         "svc:*": ["tag:k8s"]
+       }
+     }
+   }
+   ```
+
+3. **建立 ProxyGroup**：
+
+   ```yaml
+   apiVersion: tailscale.com/v1alpha1
+   kind: ProxyGroup
+   metadata:
+     name: my-cluster
+   spec:
+     type: kube-apiserver
+     replicas: 2
+     kubeAPIServer:
+       mode: auth
+   ```
+
+   ```bash
+   kubectl wait proxygroup my-cluster --for=condition=ProxyGroupReady=true
+   ```
+
+就緒後 `kubectl get proxygroup my-cluster` 的 `URL` 欄位會顯示 `https://my-cluster.<你的 tailnet>.ts.net`。名稱預設用 ProxyGroup 的名字，可用 `spec.kubeAPIServer.hostname` 自訂（DNS label、63 字元內、tailnet 內唯一；v1.104.7 `api.md`）。`kubeAPIServer.mode` 可設 `auth`（預設）或 `noauth`。
+
+## 設定 kubeconfig
+
+auth 模式用 Tailscale CLI 一鍵設定（in-process 就填 operator 的 hostname）：
+
+```bash
+tailscale configure kubeconfig https://my-cluster.<你的 tailnet>.ts.net
+```
+
+noauth 模式相反：從雲端供應商產生的 kubeconfig 出發（保留它的 auth plugin），把 cluster 的 `server` 改成 proxy 的完整 FQDN，並移除 `certificate-authority-data`（proxy 的憑證是系統信任的 Let's Encrypt 憑證）：
+
+```yaml
+clusters:
+  - cluster:
+      server: https://my-cluster.<你的 tailnet>.ts.net:443
+      # 移除 certificate-authority-data
+    name: my-cluster
+```
+
+TLS 憑證是發給**完整 FQDN** 的，`server` 要寫全名。以 GKE 為例，`gcloud container clusters get-credentials` 之後改這兩個欄位即可；EKS（`aws eks get-token`）與 AKS 做法相同。
+
+## auth 模式的 impersonation 與 RBAC
+
+auth 模式下，proxy 替每個請求加上 Kubernetes 的 impersonation 標頭（身分對應依官方 auth-and-rbac 文件）：
+
+- **使用者裝置**：`Impersonate-User` = Tailscale 登入名稱（例如 `alice@example.com`）；若 grants 有定義 Kubernetes groups，加進 `Impersonate-Group`。
+- **tagged 裝置**：`Impersonate-User` = 節點的 FQDN；有 grants 時用 grants 給的 groups（**優先**於 tag），沒有 grants 就用節點的 tag 當 groups。
+
+連上 proxy **不代表**有任何 API 權限——RBAC 要自己綁。常見三種：
+
+```bash
+# 直接用 Tailscale 登入名稱（使用者裝置）
+kubectl create clusterrolebinding alice-view \
+  --user="alice@example.com" --clusterrole=view
+
+# 用裝置的 tag 當 group（tagged 裝置、沒設 grants 時）
+kubectl create clusterrolebinding engineering-view \
+  --group="tag:engineering" --clusterrole=view
+
+# 用 grants 把 tailnet 群組對應到 Kubernetes group，再綁
+kubectl create clusterrolebinding tailnet-readers-view \
+  --group=tailnet-readers --clusterrole=view
+```
+
+grants 的寫法是 `tailscale.com/cap/kubernetes` 的 `impersonate.groups`，`dst` 要對準 proxy 的 tag（in-process 是 `tag:k8s-operator`，ProxyGroup 是它的 tag）：
+
+```json
+{
+  "grants": [
+    {
+      "src": ["group:k8s-readers"],
+      "dst": ["tag:k8s-operator"],
+      "app": {
+        "tailscale.com/cap/kubernetes": [
+          {
+            "impersonate": {
+              "groups": ["tailnet-readers"]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+Kubernetes group 名稱不必事先建立，綁了 ClusterRole 就生效。`system:masters` 是內建的 cluster-admin group，需要完整權限時用。grants 的基本寫法見 [ACL / Grants 入門](/admin/acl-grants/)。
+
+## 限制
+
+官方列了兩個：
+
+- **叢集相依**：proxy 跑在叢集內，叢集出問題排不出 Pod 時，你可能連 API server 的存取都一起失去。
+- **TLS 延遲**：in-process proxy 的憑證在**第一個請求**到達時才簽發，初次連線可能 timeout；ProxyGroup 部署會在就緒前先簽好憑證，沒有這個問題。
+
+## kubectl 錄影（已停止提供）
+
+官方 Recorder 頁公告：Tailscale **已不再透過 `tsrecorder` 提供** Kubernetes operator 的 session recording，既有使用者的支援排定在 **2027 年 8 月**結束，改請使用 [Tailscale PAM](/features/tailscale-pam/) 或聯絡業務。
+
+僅供現有用戶參考，舊功能長這樣：proxy 可錄製 `kubectl exec`、`debug`、`attach`、`run` 的工作階段（含指令、stdout／stderr、Pod 與容器資訊、使用者的 Tailscale 身分；`stdin` 不錄，避免密碼入檔）；`Recorder` CRD 在叢集內部署 `tsrecorder`（預設 ephemeral 儲存、生產用 S3）；grant 的 `tailscale.com/cap/kubernetes` 加 `recorder` 與 `enforceRecorder`（recorder 掛了時封鎖連線）。`tsrecorder` 本身的部署與設定見 [Tailscale SSH 工作階段錄影](/features/ssh-session-recording/)，錄影與稽核的替代方案是 [Tailscale PAM](/features/tailscale-pam/)。
+
+## 常見問題
+
+- **auth 和 noauth 怎麼選？** 想用 Tailscale 身分 + Kubernetes RBAC 控管就選 auth；已有雲端 IAM 或 authenticating proxy、只要連線就選 noauth（k3s 的 client certificate 不適用 noauth）。
+- **連上 proxy 就有 API 權限嗎？** 沒有。auth 模式要自己綁 ClusterRoleBinding（user 或 group）；noauth 模式的權限由你既有的認證機制決定。
+- **in-process 和 ProxyGroup 怎麼選？** 開發、單叢集用 in-process（`apiServerProxyConfig.mode`）；正式環境用 ProxyGroup（HA、獨立生命週期，但要先開 `allowImpersonation`）。
+- **kubeconfig 怎麼設？** auth 模式跑 `tailscale configure kubeconfig <proxy FQDN>`；noauth 模式改雲端 kubeconfig 的 `server` 並移除 `certificate-authority-data`。
+- **首次連線 timeout？** in-process proxy 的憑證在第一個請求才簽發，等它一下或改用 ProxyGroup。
+- **kubectl 錄影還能用嗎？** operator 的 session recording 已停止提供（既有支援到 2027 年 8 月），改推 Tailscale PAM。
+
+## 參考資料
+
+- [Access the Kubernetes API server over Tailscale（官方文件）](https://tailscale.com/docs/kubernetes-operator/api-server-access)
+- [Set up the Kubernetes API server over Tailscale（官方文件）](https://tailscale.com/docs/kubernetes-operator/api-server-access/setup-api-over-tailscale)
+- [Configure Kubernetes RBAC for the API server proxy（官方文件）](https://tailscale.com/docs/kubernetes-operator/api-server-access/auth-and-rbac)
+- [Use the API server proxy without Tailscale authentication（官方文件）](https://tailscale.com/docs/kubernetes-operator/api-server-access/noauth-mode)
+- [Session recording with the Tailscale Kubernetes Operator（官方文件）](https://tailscale.com/docs/kubernetes-operator/recorder)
+- [Record kubectl sessions（官方文件）](https://tailscale.com/docs/kubernetes-operator/recorder/kubectl-session-recording)
+- [Tailscale 原始碼 `cmd/k8s-operator/deploy/chart/values.yaml` 與 `k8s-operator/api.md`（v1.104.7）](https://github.com/tailscale/tailscale/tree/v1.104.7)
+- [Tailscale PAM](/features/tailscale-pam/)
+- [Tailscale SSH 工作階段錄影](/features/ssh-session-recording/)
+- [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)
