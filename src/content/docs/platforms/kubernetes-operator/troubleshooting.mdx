@@ -124,6 +124,42 @@ spec:
 3. **Let's Encrypt 撞額度**：operator／代理 log 會出現 LE 的錯誤；測試用 staging、正式部署分批上線、共用 ACME 帳號——完整做法見 [Ingress 子頁](/platforms/kubernetes-operator/ingress/)的憑證額度段落。
 4. 刪 `tailscale-acme-accounts` Secret 卻一直卡 `Terminating`：是 `tailscale.com/acme-account-protection` finalizer 在保護共用帳號金鑰，備份後移除 finalizer 才會真的刪掉。
 
+### Ingress 連不上：驗證代理設定與後端連通
+
+憑證沒問題、還是連不上，依官方 troubleshooting 頁的 Ingress 段落由外往內驗證三件事（Ingress 的運作見 [Ingress 子頁](/platforms/kubernetes-operator/ingress/)）。
+
+1. **operator 產生的 Serve 設定對不對**：operator 產生的 Serve 設定存在代理的 state Secret（config 與 state 合一的 Secret，data key 是 `serve-config`，v1.104.7 `sts.go`）：
+
+   ```bash
+   secret_name=$(kubectl get secret \
+     --selector=tailscale.com/parent-resource-type=ingress,tailscale.com/parent-resource=<ingress 名稱>,tailscale.com/parent-resource-ns=<namespace> \
+     --namespace tailscale -ojsonpath='{.items[0].metadata.name}')
+   kubectl get secret ${secret_name} -n tailscale -ojsonpath={.data.serve-config} | base64 -d
+   ```
+
+   驗證的是「operator 有沒有照 Ingress 資源生成正確的轉發規則」：輸出是一份 JSON，`tls.hosts` 的名稱要對應到後端 Service 的 ClusterIP 與埠（官方文件的範例是 `{"Web":{"<名稱>:443":{"Handlers":{...}}}}` 的形狀）。路徑或後端不對，回頭看 operator log 有沒有設定 Ingress 的錯誤。（ProxyGroup 型 ingress 的 Serve 設定則在 ConfigMap，key 是 `serve-config.json`，v1.104.7 `ingress-for-pg.go`。）
+
+2. **代理 Pod 有沒有套用這份設定**：Serve 設定是 operator 產生、由 Pod 內的 containerboot 讀取 `TS_SERVE_CONFIG` 並呼叫 local API 套用（v1.104.7 `containerboot/serve.go`）。進代理 Pod 看目前的 Serve 狀態：
+
+   ```bash
+   pod_name=$(kubectl get pod \
+     --selector=tailscale.com/parent-resource-type=ingress,tailscale.com/parent-resource=<ingress 名稱>,tailscale.com/parent-resource-ns=<namespace> \
+     --namespace tailscale -ojsonpath='{.items[0].metadata.name}')
+   kubectl exec ${pod_name} --namespace tailscale -- tailscale serve status
+   ```
+
+   驗證的是「設定有沒有真的生效」：預期看到這個 Ingress 的 `https://<名稱>.<tailnet>.ts.net` 與轉發到後端的規則（官方文件範例會列出 `/` → 後端網址）。看不到或規則不符，看代理 Pod 的 log。
+
+3. **代理連不連得到後端 Service**：從代理 Pod 裡面直接 curl 後端，把問題切到「叢集內連通性」：
+
+   ```bash
+   kubectl exec -it ${pod_name} --namespace tailscale -- sh
+   apk add curl
+   curl http://<後端 Service 的 ClusterIP>:<埠>/
+   ```
+
+   驗證的是後端是否可達：curl 有回應代表問題不在叢集連通性；連不到，多半是 `tailscale` namespace 與後端之間被 NetworkPolicy 擋住（官方 troubleshooting 頁的結論）。
+
 ### tag 權限錯誤
 
 同「沒出現在 Machines」的 tag 檢查；另外注意三個「改了沒生效」的來源：`tailscale.com/tags` 註解只在初次建立時套用（要重建 Service）、Connector 的 tag 建立後不能改、自訂 tag 都要 operator 是 owner。tag 規劃見 [Workload identity 與多 tailnet](/platforms/kubernetes-operator/workload-identity/)。
