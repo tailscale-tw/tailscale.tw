@@ -221,6 +221,7 @@ defaults write /Users/$(whoami)/Library/Preferences/io.tailscale.ipn.macsys.plis
 - **別人建立的檔案算誰的？** 算分享者的本機使用者（`tailscale drive list` 的 `as` 欄）。這是 Taildrive 目前的設計，per-user 的權限對應不是它提供的東西。
 - **能用 rclone 連 Taildrive 嗎？** 可以，但用戶端 1.64.2 或更早要加 `--inplace`，建議用 1.65.75 以後的版本。
 - **我想傳的只是幾個檔案、不是長期掛資料夾？** 用 [Taildrop](/features/taildrop/) 比較直接。
+- **要每台裝置都有一份副本、離線也能用？** Taildrive 只有一份資料掛載給大家；要多機同步副本，可以用 [Syncthing 只走 tailnet](/use-cases/syncthing/)。
 
 ## 參考資料
 

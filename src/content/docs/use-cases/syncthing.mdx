@@ -1,0 +1,123 @@
+---
+title: Syncthing 只走 tailnet：關掉探索與 relay、用 MagicDNS 當裝置位址
+description: 讓 Syncthing 只透過 Tailscale 同步：關閉全域探索、本機探索與 relay，裝置位址改填 MagicDNS 名稱，並說明與 Taildrive、Taildrop 的差別與 Synology 的限制
+sidebar:
+  order: 7.6
+  label: Syncthing 只走 tailnet
+---
+
+Syncthing 是開源的點對點檔案同步工具，預設會連到公開的探索（discovery）伺服器與 relay 中繼來找到對方。要讓它**只走 tailnet**，做法是三件事：在每個裝置的設定裡關掉全域探索、本機探索與 relay，把對方的裝置位址從 `dynamic` 改成 MagicDNS 名稱（例如 `tcp://nas:22000`），再用 [grants](/admin/acl-grants/) 只放行 `22000` 埠。這樣資料不經過公開伺服器，也不必在路由器上開連接埠轉發。
+
+> 本文依 2026 年 12 月的 Syncthing 官方文件（最新版 v2.1.7）與 Tailscale 官方文件整理，以 Tailscale v1.104 為準。**作者沒有在實機上完整跑過這套設定**；Synology 的部分是根據 DSM 7 userspace 模式的行為推論，已標明。設定項請以你自己的 Syncthing 版本為準。
+
+## 為什麼要這樣做
+
+Syncthing 本身已經用 TLS 加密，並以裝置 ID（憑證指紋）驗證對方，所以「資料會被偷看」不是主要理由。只走 tailnet 的好處在於：
+
+- **不需要對外開洞**：Syncthing 官方的防火牆文件建議在路由器轉發 `22000/TCP` 與 `22000/UDP`（或靠 UPnP）；改走 tailnet 後這些都不用做。
+- **不洩漏你的存在**：全域探索會把裝置 ID 與位址登記到公開的探索伺服器。官方 relay 文件也說明，裝置要向 relay 註冊才能被連線，relay 因此知道你的 IP 與裝置 ID，也看得到流量大小（內容仍是端對端加密）。關掉這些，外界就看不到你。
+- **穿透 NAT 交給 Tailscale**：Syncthing 在 CGNAT 或對稱 NAT 後面，沒有 relay 就很難直連；Tailscale 會自己處理打洞與中繼，見 [台灣 ISP 與 NAT](/troubleshooting/taiwan-isp-nat/)。
+
+## 第一步：關掉探索與 relay
+
+在每一台 Syncthing 的網頁介面 → 動作 → 設定 → 連線，把下列選項取消勾選：
+
+| 設定              | 設定檔欄位（`options`） | 官方說明                                            |
+| ----------------- | ----------------------- | --------------------------------------------------- |
+| 全域探索          | `globalAnnounceEnabled` | 向全域探索伺服器公告本機，並用它查找其他裝置        |
+| 本機探索          | `localAnnounceEnabled`  | 在區網廣播公告、並用區網廣播找裝置                  |
+| 啟用中繼（relay） | `relaysEnabled`         | 為 true 時會連到 relay，並可能用 relay 做裝置間連線 |
+| 啟用 NAT 穿透     | `natEnabled`            | 嘗試用 UPnP 與 NAT-PMP 對路由器建立連接埠對應       |
+
+設定檔形式（`config.xml` 的 `<options>` 內）：
+
+```xml
+<options>
+    <globalAnnounceEnabled>false</globalAnnounceEnabled>
+    <localAnnounceEnabled>false</localAnnounceEnabled>
+    <relaysEnabled>false</relaysEnabled>
+    <natEnabled>false</natEnabled>
+</options>
+```
+
+注意兩點：
+
+- **本機探索不一定要關**，但關掉後就只靠你手填的位址連線，行為最可預期。如果兩台在同一個區網、你想讓它們優先走區網，可以保留，但要知道它會在區網廣播。
+- 預設的「同步協定監聽位址」是 `default`，官方說明等同於 `tcp://0.0.0.0:22000`、`quic://0.0.0.0:22000` 與 `dynamic+https://relays.syncthing.net/endpoint`（最後一個是公開 relay 池）。關掉 `relaysEnabled` 就不會使用 relay；若想更徹底，也可以把監聽位址明確改成 `tcp://0.0.0.0:22000, quic://0.0.0.0:22000`，不含 relay 那項。
+
+## 第二步：把裝置位址寫成 tailnet 位址
+
+每個遠端裝置的「位址」欄位預設是 `dynamic`，意思是靠探索去找。關掉探索後，你必須手動填。官方設定文件列出的格式包含：
+
+- `tcp://fileserver`（主機名稱，預設埠 22000）
+- `tcp://fileserver:12345`（指定埠）
+- `tcp://100.101.102.103`（IP，預設埠 22000）
+- `quic://...`（QUIC，格式相同）
+
+在 tailnet 內，建議用 [MagicDNS](/features/magicdns/) 名稱，不要用 `100.x` IP：
+
+```
+tcp://nas:22000, quic://nas:22000
+```
+
+- 多個位址用逗號分隔（官方 GUI 的做法）；想單純一點，可以只寫 `tcp://`。
+- **不要保留 `dynamic`**，否則關了探索也沒用，且之後若手殘打開探索，又會繞出去。
+- MagicDNS 名稱要能被**執行 Syncthing 的那台主機**解析。Linux 上如果系統的 DNS 沒有走 Tailscale（例如 Docker 容器裡），名稱可能解不開，這時改填 tailnet IP，或讓容器用 [Docker sidecar](/use-cases/docker-sidecar/) 的方式共用 Tailscale 網路。
+- 兩邊都要把對方的**裝置 ID** 加進來並核准（Syncthing 的標準流程），只填位址不夠。
+
+## 第三步：用 grants 只放行同步埠
+
+Syncthing 的同步用 `22000`：TCP 是一般連線，UDP 是 QUIC。`21027/UDP` 是探索廣播用，走 tailnet 時用不到。網頁介面（預設只綁在 `127.0.0.1:8384`）也不需要開放。
+
+```json
+"tagOwners": {
+  "tag:sync": ["autogroup:admin"],
+},
+"grants": [
+  // 只有 tag:sync 的裝置彼此能連同步埠
+  {
+    "src": ["tag:sync"],
+    "dst": ["tag:sync"],
+    "ip": ["tcp:22000", "udp:22000"],
+  },
+],
+```
+
+只有自己一個人用、不想設 tag 的話，也可以把 `src` 寫成自己的帳號、`dst` 寫成 `autogroup:self`（同一個人的所有裝置）；原則是**不要寫成 `*` 到 `*`**。tag 與規則寫法見 [Tags 與 Auth Keys](/admin/tags-auth-keys/) 和 [ACL 與 Grants](/admin/acl-grants/)。
+
+網頁管理介面保持預設的 `127.0.0.1:8384`。要遠端管理，用 [Tailscale Serve](/features/serve/) 發出去，或 SSH 轉發，不要改成 `0.0.0.0:8384` 再開給 tailnet。
+
+## 與 Taildrive、Taildrop 怎麼選
+
+| 工具                              | 性質                                       | 適合                                     |
+| --------------------------------- | ------------------------------------------ | ---------------------------------------- |
+| Syncthing                         | **雙向、持續同步**，每台都有一份完整副本   | 多台裝置要保持同一份資料、離線也能用     |
+| [Taildrive](/features/taildrive/) | 把一台機器的資料夾**掛載**給別人，只有一份 | 需要時才存取、不想複製資料（alpha 功能） |
+| [Taildrop](/features/taildrop/)   | **一次性**傳檔，傳完就結束                 | 手機傳張照片到電腦                       |
+
+簡單判斷：要**每台都有副本**用 Syncthing；要**遠端存取同一份**用 Taildrive；**單次傳送**用 Taildrop。Syncthing 有版本控制與衝突處理，但它不是備份，誤刪會同步到每一台，備份請另外做，見 [異地備份](/use-cases/offsite-backup/)。
+
+## Synology／NAS 上的注意事項
+
+- 在 DSM 7 上，Tailscale 套件預設只能「被連入」，**NAS 上的其他程式（含 Syncthing）無法主動連出到 tailnet**，除非照 [DSM 7 讓 NAS 上的其他服務也能連出去](/nas/synology/dsm7-outbound-tun/) 開啟 TUN。這代表在沒開 TUN 時，NAS 上的 Syncthing 連不到別的裝置的 `100.x`；但對方（筆電、另一台伺服器）仍可以連進 NAS 的 `22000`，同步是雙向建立的，只要有一邊連得通就行。
+- 因此對 NAS 設定位址時，**建議讓有完整 Tailscale 網路的那一台去連 NAS**（在筆電的 Syncthing 把 NAS 位址填 `tcp://nas:22000`），NAS 這邊的位址可以先留空或照樣填，連不到也沒關係。作者沒有在 DSM 上實測這個組合，細節請以你的環境為準。
+- NAS 端的 Syncthing 要監聽 `0.0.0.0`（預設即是）而不是只綁 Tailscale 的 `100.x`；userspace 模式下 NAS 沒有 Tailscale 網卡，綁特定的 `100.x` 位址推論上會失敗（作者未實測）。
+- DSM 的內建防火牆如果啟用，記得放行 Tailscale 網段，見上面 TUN 一文。
+- 其他 NAS（QNAP、TrueNAS、Unraid）見 [QNAP、TrueNAS、Unraid](/nas/qnap-truenas-unraid/)。
+
+## 常見問題
+
+- **關掉探索與 relay 之後，兩台會互相找不到嗎？** 只要你手動填了對方的 MagicDNS 名稱或 tailnet IP，並且兩邊都核准了對方的裝置 ID，就能直接連線，不需要探索。
+- **一定要關 relay 嗎？** 不一定。Syncthing 的 relay 只在直連失敗時才使用，內容仍是端對端加密。但只走 tailnet 的目的就是不依賴外部服務，所以建議關掉。
+- **Syncthing 的流量會被 Tailscale 再加密一次嗎？** 會，同步內容在 Syncthing 的 TLS 之上又被 WireGuard 包一層。多一層加密通常不是瓶頸，但在低功耗的 NAS 上如果發現 CPU 吃緊，可以量測看看。作者沒有量測過。
+- **要用 TCP 還是 QUIC？** Syncthing 預設兩者都監聽（官方文件：`22000/TCP` 與 `22000/UDP`）。位址只填 `tcp://` 也能運作，grants 兩者都放行即可。
+- **手機也能這樣用嗎？** 手機上需要同時跑 Tailscale 與 Syncthing 的 App；作者沒有驗證各平台的背景執行限制與可用的 App，請自行確認。
+- **Syncthing 可以取代備份嗎？** 不行。刪除與損毀都會被同步，請另外保留版本或備份。
+
+## 參考資料
+
+- [Syncthing：Configuration（官方，options 與 device address）](https://docs.syncthing.net/users/config.html)
+- [Syncthing：Firewall Setup（官方）](https://docs.syncthing.net/users/firewall.html)
+- [Syncthing：Relaying（官方）](https://docs.syncthing.net/users/relaying.html)
+- [MagicDNS（Tailscale 官方）](https://tailscale.com/docs/features/magicdns)
+- [Grants（Tailscale 官方）](https://tailscale.com/docs/features/access-control/grants)
