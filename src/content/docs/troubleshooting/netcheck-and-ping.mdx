@@ -20,6 +20,8 @@ Tailscale 連不上或很慢時，問題可能出在對方不在線、雙方只�
 
 另外先確認兩邊的 Tailscale 都是新版本。Admin console 的 [Machines](https://console.tailscale.com/admin/machines) 頁面可以看到每台裝置的版本，本機用 `tailscale version` 查看。
 
+Kubernetes operator 的代理 Pod 也能用同一套流程排查（`kubectl exec` 進代理 Pod 執行這些指令）；operator 的 log、metrics 與常見症狀，見 [Kubernetes operator 維運與疑難排解](/platforms/kubernetes-operator/troubleshooting/)。
+
 ## `tailscale status`
 
 ```bash

@@ -52,7 +52,7 @@ macOS 與 Windows 的 App 裡也有對應的選項（**Use Tailscale DNS setting
 Tailscale 的 IP 位址來自 `100.64.0.0/10`（`100.64.0.0` 到 `100.127.255.255`），這段原本是保留給電信業者 CGNAT 使用的位址。以下情況會和 Tailscale 衝突：
 
 - ISP 的 CGNAT 使用了同一段位址，而你需要連到其中的某些位址。
-- 其他 VPN、Kubernetes 叢集或公司內部服務也用這一段。
+- 其他 VPN、Kubernetes 叢集或公司內部服務也用這一段。（Tailscale operator 的代理節點一樣吃 `100.x` 位址；operator 的常見問題見 [Kubernetes operator 維運與疑難排解](/platforms/kubernetes-operator/troubleshooting/)。）
 
 在 Linux 上，Tailscale 還會用防火牆規則丟掉這段範圍內**不是來自 Tailscale** 的封包，所以 Tailscale 開著時，連不到用這段位址的本地服務。
 

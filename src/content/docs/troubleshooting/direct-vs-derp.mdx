@@ -53,6 +53,8 @@ tailscale ping nas
 
 `tailscale status` 也能判斷問題在哪一邊：如果這台裝置跟所有裝置都只能走 `relay`，問題多半在**這台**的網路；如果跟有些裝置能 `direct`、有些只能 `relay`，問題比較可能在**對方**的網路。
 
+Kubernetes 叢集裡的 Tailscale 代理節點也用同一套方法查（`kubectl exec` 進代理 Pod 跑 `tailscale status` 即可）；operator 自己的常見問題，見 [Kubernetes operator 維運與疑難排解](/platforms/kubernetes-operator/troubleshooting/)。
+
 ## 為什麼直連會失敗
 
 ### UDP 被擋
