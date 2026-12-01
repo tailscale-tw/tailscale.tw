@@ -2,7 +2,7 @@
 title: QNAP、TrueNAS SCALE、Unraid 的安裝與注意事項
 description: 在 QNAP、TrueNAS SCALE、Unraid 三種 NAS 系統上安裝 Tailscale：各自的安裝來源、kernel TUN 與 userspace 的差別、subnet router 與 exit node 支援、更新方式與重開機後的狀態保存，以及和 Synology 的對照
 sidebar:
-  order: 3.5
+  order: 2
   label: QNAP、TrueNAS、Unraid
 ---
 
@@ -39,7 +39,7 @@ QNAP 是三者裡最「開箱即用」的：Tailscale 有官方 App Center 套�
 
 QNAP 的套件以 root 執行 `tailscaled`，啟動腳本（`release/dist/qnap/files/Tailscale/shared/Tailscale.sh`）只有 `--port`、`--statedir`、`--socket`，**沒有** `--tun=userspace-networking`，所以預設走的是 kernel TUN（`tailscale0`）。
 
-這點和 Synology DSM 7 正好相反：DSM 7 的套件沒權限建 TUN，預設只能用 userspace（hybrid）networking、要另外跑 `configure-host` 才能讓 NAS 上的其他服務連出去（見 [DSM 7 讓 NAS 上的其他服務也能連出去](/synology/dsm7-outbound-tun/)）。**QNAP 沒有這個限制**——kernel TUN 直接開好，NAS 上的其他程式可以經由 tailnet 主動連出。
+這點和 Synology DSM 7 正好相反：DSM 7 的套件沒權限建 TUN，預設只能用 userspace（hybrid）networking、要另外跑 `configure-host` 才能讓 NAS 上的其他服務連出去（見 [DSM 7 讓 NAS 上的其他服務也能連出去](/nas/synology/dsm7-outbound-tun/)）。**QNAP 沒有這個限制**——kernel TUN 直接開好，NAS 上的其他程式可以經由 tailnet 主動連出。
 
 ### 支援的功能
 
@@ -169,12 +169,12 @@ Unraid 有兩條並存的路，別搞混：
 
 三者和 Synology 最大的差別在**「NAS 上的其他服務能不能主動連出去」**：
 
-- **Synology DSM 7**：套件沒 TUN 權限，預設只能「被連入」，要連出得跑 `configure-host` 建立 TUN、還要在套件升級後重跑，防火牆也要放行 `100.64.0.0/10`。完整流程見 [DSM 7 讓 NAS 上的其他服務也能連出去](/synology/dsm7-outbound-tun/)。
+- **Synology DSM 7**：套件沒 TUN 權限，預設只能「被連入」，要連出得跑 `configure-host` 建立 TUN、還要在套件升級後重跑，防火牆也要放行 `100.64.0.0/10`。完整流程見 [DSM 7 讓 NAS 上的其他服務也能連出去](/nas/synology/dsm7-outbound-tun/)。
 - **QNAP**：套件以 root 跑、kernel TUN 預設開好，**沒有** DSM 7 那套額外步驟。
 - **Unraid**：plugin 是系統層、kernel TUN，整台主機可連出。
 - **TrueNAS SCALE**：預設 host network＋kernel TUN，主機本體就在 tailnet；勾選 Userspace 才變成只有 app 本身。
 
-另外，Synology 的遠端入口有 QuickConnect 這條「不裝 VPN 也能連」的路，但另外三家也不是沒有自己的方案：QNAP 有 **myQNAPcloud**（myQNAPcloud Link 用 SmartURL 中繼，主打免開埠）、Unraid 有 **Unraid Connect** 的 **Remote Access**（不過它是把 webGUI 用 UPnP／埠轉送開到公網，官方反而建議優先走 Tailscale）、TrueNAS 有 **TrueNAS Connect**（偏集中管理面板）。所以裝 Tailscale 對這三家的價值不在「補上遠端存取」，而在**把整台 NAS 收進 tailnet**：不只自家 App，SMB、SSH、Docker 服務都能連，還能當 subnet router／exit node。QuickConnect 與 Tailscale 的取捨見 [QuickConnect 與 Tailscale：什麼時候用哪一個](/synology/quickconnect-vs-tailscale/)。
+另外，Synology 的遠端入口有 QuickConnect 這條「不裝 VPN 也能連」的路，但另外三家也不是沒有自己的方案：QNAP 有 **myQNAPcloud**（myQNAPcloud Link 用 SmartURL 中繼，主打免開埠）、Unraid 有 **Unraid Connect** 的 **Remote Access**（不過它是把 webGUI 用 UPnP／埠轉送開到公網，官方反而建議優先走 Tailscale）、TrueNAS 有 **TrueNAS Connect**（偏集中管理面板）。所以裝 Tailscale 對這三家的價值不在「補上遠端存取」，而在**把整台 NAS 收進 tailnet**：不只自家 App，SMB、SSH、Docker 服務都能連，還能當 subnet router／exit node。QuickConnect 與 Tailscale 的取捨見 [QuickConnect 與 Tailscale：什麼時候用哪一個](/nas/synology/quickconnect-vs-tailscale/)。
 
 ## 最小權限的 grants 範例
 
@@ -210,8 +210,8 @@ subnet route 的範例（`dst` 放區網網段）與完整語法見 [ACL / Grant
 - [myQNAPcloud（QNAP 官方）](https://www.qnap.com/en/software/myqnapcloud)
 - [Unraid Connect Remote Access（Unraid 官方）](https://docs.unraid.net/unraid-connect/remote-access/)
 - [TrueNAS Connect（TrueNAS 官方）](https://connect.truenas.com)
-- [DSM 7 讓 NAS 上的其他服務也能連出去：TUN 與 configure-host](/synology/dsm7-outbound-tun/)
-- [QuickConnect 與 Tailscale：什麼時候用哪一個](/synology/quickconnect-vs-tailscale/)
+- [DSM 7 讓 NAS 上的其他服務也能連出去：TUN 與 configure-host](/nas/synology/dsm7-outbound-tun/)
+- [QuickConnect 與 Tailscale：什麼時候用哪一個](/nas/synology/quickconnect-vs-tailscale/)
 - [Docker 官方映像檔：環境變數、userspace 與 Serve 設定檔](/platforms/docker/)
 - [Windows 無人值守模式與當 exit node](/platforms/windows-unattended/)
 - [ACL / Grants 入門](/admin/acl-grants/)

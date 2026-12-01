@@ -20,7 +20,7 @@
 | アクセス制御と管理 | [`/admin/`](https://tailscale.tw/admin/) | ACL と grants、tags と auth key、デバイスのセキュリティ、ノードの共有 |
 | AI と agent | [`/ai/`](https://tailscale.tw/ai/) | agent を tailnet に閉じ込める、常時稼働の agent ホスト、スマートフォンから Claude Code に接続する |
 | PVE | [`/pve/`](https://tailscale.tw/pve/) | LXC で Tailscale を実行する、PVE 証明書の自動更新 |
-| Synology | [`/synology/`](https://tailscale.tw/synology/) | Synology に Tailscale 証明書をインストールする |
+| NAS・ストレージ | [`/nas/`](https://tailscale.tw/nas/) | Synology の証明書と DSM 7 の設定、QNAP／TrueNAS SCALE／Unraid へのインストール |
 | 各プラットフォーム | [`/platforms/`](https://tailscale.tw/platforms/) | macOS へのインストール、Codex Cloud |
 | 活用シナリオ | [`/use-cases/`](https://tailscale.tw/use-cases/) | Pi-hole、NextDNS / Control D、Time Machine、Cloudflare と組み合わせた内部ネットワークの HTTPS |
 | トラブルシューティング | [`/troubleshooting/`](https://tailscale.tw/troubleshooting/) | よくある問題、直接接続と DERP、`netcheck` と `ping` |

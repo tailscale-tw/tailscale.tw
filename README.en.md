@@ -16,7 +16,7 @@ Source code for [tailscale.tw](https://tailscale.tw), a set of Tailscale notes a
 | Access control and management | [`/admin/`](https://tailscale.tw/admin/) | ACLs and grants, tags and auth keys, device security, node sharing |
 | AI and agents | [`/ai/`](https://tailscale.tw/ai/) | Keeping agents inside the tailnet, always-on agent hosts, reaching Claude Code from your phone |
 | PVE | [`/pve/`](https://tailscale.tw/pve/) | Running Tailscale in LXC, automatically renewing PVE certificates |
-| Synology | [`/synology/`](https://tailscale.tw/synology/) | Installing Tailscale certificates on Synology |
+| NAS / Storage | [`/nas/`](https://tailscale.tw/nas/) | Synology certificates and DSM 7 setup, installing on QNAP / TrueNAS SCALE / Unraid |
 | Platforms | [`/platforms/`](https://tailscale.tw/platforms/) | macOS installation, Codex Cloud |
 | Use cases | [`/use-cases/`](https://tailscale.tw/use-cases/) | Pi-hole, NextDNS / Control D, Time Machine, internal HTTPS with Cloudflare |
 | Troubleshooting | [`/troubleshooting/`](https://tailscale.tw/troubleshooting/) | FAQ, direct connections and DERP, `netcheck` and `ping` |

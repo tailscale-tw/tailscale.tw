@@ -1,2 +1,14 @@
 /platforms/codex-cloud /ai/codex-cloud/ 301
 /platforms/codex-cloud/ /ai/codex-cloud/ 301
+/synology /nas/synology/ 301
+/synology/ /nas/synology/ 301
+/synology/install-tailscale-certificate-on-synology /nas/synology/install-tailscale-certificate-on-synology/ 301
+/synology/install-tailscale-certificate-on-synology/ /nas/synology/install-tailscale-certificate-on-synology/ 301
+/synology/dsm7-outbound-tun /nas/synology/dsm7-outbound-tun/ 301
+/synology/dsm7-outbound-tun/ /nas/synology/dsm7-outbound-tun/ 301
+/synology/subnet-router-exit-node-on-synology /nas/synology/subnet-router-exit-node-on-synology/ 301
+/synology/subnet-router-exit-node-on-synology/ /nas/synology/subnet-router-exit-node-on-synology/ 301
+/synology/quickconnect-vs-tailscale /nas/synology/quickconnect-vs-tailscale/ 301
+/synology/quickconnect-vs-tailscale/ /nas/synology/quickconnect-vs-tailscale/ 301
+/platforms/qnap-truenas-unraid /nas/qnap-truenas-unraid/ 301
+/platforms/qnap-truenas-unraid/ /nas/qnap-truenas-unraid/ 301

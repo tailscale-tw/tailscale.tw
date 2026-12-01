@@ -94,14 +94,14 @@ all non-default settings:
 
 ## 功能指令
 
-| 指令                               | 用途                                                   | 詳細文章                                                                                                               |
-| ---------------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `tailscale serve --bg 3000`        | 把本機 `3000` 連接埠以 HTTPS 分享給 tailnet 內的裝置   | [Tailscale Serve](/features/serve/)                                                                                    |
-| `tailscale funnel --bg 3000`       | 把本機服務公開到網際網路                               | [Tailscale Funnel](/features/funnel/)                                                                                  |
-| `tailscale cert <裝置網域>`        | 取得 `*.ts.net` 網域的 TLS 憑證，存成 `.crt` 與 `.key` | [PVE](/pve/auto-renew-tailscale-certificate-on-pve/)、[Synology](/synology/install-tailscale-certificate-on-synology/) |
-| `tailscale ssh [user@]<主機>`      | 透過 MagicDNS 連到其他裝置的 SSH                       | —                                                                                                                      |
-| `tailscale file cp <檔案> <裝置>:` | 用 Taildrop 傳檔案給自己的其他裝置                     | —                                                                                                                      |
-| `tailscale exit-node list`         | 列出 tailnet 內可用的 Exit Node                        | [Exit Node](/features/exit-node/)                                                                                      |
+| 指令                               | 用途                                                   | 詳細文章                                                                                                                   |
+| ---------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `tailscale serve --bg 3000`        | 把本機 `3000` 連接埠以 HTTPS 分享給 tailnet 內的裝置   | [Tailscale Serve](/features/serve/)                                                                                        |
+| `tailscale funnel --bg 3000`       | 把本機服務公開到網際網路                               | [Tailscale Funnel](/features/funnel/)                                                                                      |
+| `tailscale cert <裝置網域>`        | 取得 `*.ts.net` 網域的 TLS 憑證，存成 `.crt` 與 `.key` | [PVE](/pve/auto-renew-tailscale-certificate-on-pve/)、[Synology](/nas/synology/install-tailscale-certificate-on-synology/) |
+| `tailscale ssh [user@]<主機>`      | 透過 MagicDNS 連到其他裝置的 SSH                       | —                                                                                                                          |
+| `tailscale file cp <檔案> <裝置>:` | 用 Taildrop 傳檔案給自己的其他裝置                     | —                                                                                                                          |
+| `tailscale exit-node list`         | 列出 tailnet 內可用的 Exit Node                        | [Exit Node](/features/exit-node/)                                                                                          |
 
 常用旗標與用法：
 

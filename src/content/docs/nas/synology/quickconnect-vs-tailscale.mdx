@@ -80,10 +80,10 @@ QuickConnect 白皮書列出它的安全措施：伺服器資訊與憑證保護�
 
 用 Tailscale 時有兩個要注意的點：
 
-- 走 MagicDNS 名稱時，App 通常會用 HTTPS 連線，需要 NAS 上有對應名稱的憑證，做法見 [在 Synology NAS 上安裝 Tailscale 憑證方法](/synology/install-tailscale-certificate-on-synology/)。
+- 走 MagicDNS 名稱時，App 通常會用 HTTPS 連線，需要 NAS 上有對應名稱的憑證，做法見 [在 Synology NAS 上安裝 Tailscale 憑證方法](/nas/synology/install-tailscale-certificate-on-synology/)。
 - 手機在外面時，記得先讓 Tailscale 連上（VPN On Demand 或手動），App 才連得到。
 
-另外，Tailscale 在 DSM 7 上預設只能「被連入」；如果 NAS 上的服務（例如 Docker）要主動連出到 tailnet 的其他裝置，需要另外開 TUN，見 [DSM 7 讓 NAS 上的其他服務也能連出去：TUN 與 configure-host](/synology/dsm7-outbound-tun/)。
+另外，Tailscale 在 DSM 7 上預設只能「被連入」；如果 NAS 上的服務（例如 Docker）要主動連出到 tailnet 的其他裝置，需要另外開 TUN，見 [DSM 7 讓 NAS 上的其他服務也能連出去：TUN 與 configure-host](/nas/synology/dsm7-outbound-tun/)。
 
 ## 小結
 
@@ -103,5 +103,5 @@ QuickConnect 白皮書列出它的安全措施：伺服器資訊與憑證保護�
 - [Synology NAS Devices Targeted in Large-Scale Brute-Force Attack（Bitdefender，2021，eCh0raix）](https://www.bitdefender.com/en-us/blog/hotforsecurity/synology-nas-devices-targeted-in-large-scale-brute-force-attack)
 - [NAT 穿透原理：Tailscale 怎麼在兩個 NAT 之間打通連線](/getting-started/nat-traversal/)
 - [直連與 DERP 中繼：為什麼連線變慢、怎麼改善](/troubleshooting/direct-vs-derp/)
-- [DSM 7 讓 NAS 上的其他服務也能連出去：TUN 與 configure-host](/synology/dsm7-outbound-tun/)
-- [在 Synology NAS 上安裝 Tailscale 憑證方法](/synology/install-tailscale-certificate-on-synology/)
+- [DSM 7 讓 NAS 上的其他服務也能連出去：TUN 與 configure-host](/nas/synology/dsm7-outbound-tun/)
+- [在 Synology NAS 上安裝 Tailscale 憑證方法](/nas/synology/install-tailscale-certificate-on-synology/)

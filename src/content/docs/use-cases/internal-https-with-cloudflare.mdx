@@ -199,7 +199,7 @@ Linux 用戶端預設不接受 subnet route，要執行 `sudo tailscale set --ac
 
 - **在外面開不了，在家裡可以？** 先確認裝置有連上 Tailscale、有接受 subnet route。如果外面所在的網路也是 `192.168.1.0/24`，會和家裡的網段衝突，建議家裡改用比較少見的網段，例如 `192.168.77.0/24`。
 - **解析不到名稱？** 做法 A 的話，多半是所在網路的 DNS rebinding 防護擋掉了私有 IP 的回應，見第 2 步的說明與官方的 [DNS rebinding 說明](https://tailscale.com/docs/reference/faq/dns-rebinding)。
-- **裝了 Tailscale 的設備有沒有更簡單的做法？** 設備本身能跑 Tailscale 的話，也可以用 Tailscale 自己的 `*.ts.net` 憑證，見 [Tailscale Serve](/features/serve/)、PVE 的 [憑證自動更新](/pve/auto-renew-tailscale-certificate-on-pve/) 與 [在 Synology NAS 上安裝 Tailscale 憑證](/synology/install-tailscale-certificate-on-synology/)。本文的做法適合設備沒裝 Tailscale、或想用自己網域的情況。
+- **裝了 Tailscale 的設備有沒有更簡單的做法？** 設備本身能跑 Tailscale 的話，也可以用 Tailscale 自己的 `*.ts.net` 憑證，見 [Tailscale Serve](/features/serve/)、PVE 的 [憑證自動更新](/pve/auto-renew-tailscale-certificate-on-pve/) 與 [在 Synology NAS 上安裝 Tailscale 憑證](/nas/synology/install-tailscale-certificate-on-synology/)。本文的做法適合設備沒裝 Tailscale、或想用自己網域的情況。
 
 ## 參考資料
 
