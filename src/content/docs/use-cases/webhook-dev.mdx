@@ -192,6 +192,8 @@ Funnel 等於把服務直接放上網際網路，幾個收尾的重點：
 - **網址不是祕密**：`*.ts.net` 網域會出現在公開的憑證透明度（Certificate Transparency）紀錄裡，掃描器很快就會找上門。公開的 webhook 端點一定要驗簽，不能靠網址不被知道。
 - **Funnel 請求不帶身分標頭**：Serve 會帶 `Tailscale-User-Login` 等標頭告訴後端是誰連進來，Funnel 的請求**不帶**這些標頭（公開流量沒有 Tailscale 身分），改帶 `Tailscale-Funnel-Request: ?1`。後端可以用它辨識「這是從網際網路來的」，例如對 Funnel 流量要求驗簽、對 tailnet 流量放行。Tailscale 轉發前會先清掉請求裡偽造的同名標頭。完整說明見 [Serve 的身分標頭](/features/serve-identity-headers/)。
 
+想公開的是自架 n8n／Dify 的 webhook，而編輯器要留在 tailnet 內，見 [n8n／Dify 自動化流程只留在 tailnet](/ai/n8n-dify-private/)。
+
 ## 參考資料
 
 - [Tailscale Funnel 官方文件](https://tailscale.com/docs/features/tailscale-funnel)

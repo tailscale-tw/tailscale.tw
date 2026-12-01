@@ -154,6 +154,8 @@ Serve 把控制台發在 443 埠，但 tailnet 預設全開，任何裝置都能
 
 兩套的結論一樣：控制台綁 loopback、只透過 Tailscale Serve 對 tailnet 開放、Funnel 只在真的需要公開時才用（而且一定要有密碼）、再靠 grants 把尾巴收緊。個人助理手上握的越多，越沒有理由讓它的控制台見公網。
 
+同樣的「後端綁 loopback、Serve 對外」做法，也適用自架 n8n 與 Dify 這類工作流程平台，見 [n8n／Dify 自動化流程只留在 tailnet](/ai/n8n-dify-private/)。
+
 ## 參考資料
 
 - [CVE-2026-25253（NVD）](https://nvd.nist.gov/vuln/detail/CVE-2026-25253)
