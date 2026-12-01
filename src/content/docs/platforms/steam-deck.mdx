@@ -1,0 +1,100 @@
+---
+title: Steam Deck 裝 Tailscale：deck-tailscale 腳本、SteamOS 更新與遠端串流
+description: 在 Steam Deck 的 SteamOS 上安裝 Tailscale：Desktop Mode 用 deck-tailscale 腳本安裝、更新後如何檢查重裝，以及遠端串流與已知限制
+sidebar:
+  order: 7
+  label: Steam Deck
+---
+
+Steam Deck 的 SteamOS 根檔案系統是唯讀、且採 A/B 雙分區更新，直接用 `pacman` 裝套件在系統更新後會消失，所以**不要用 `pacman -S tailscale`**。Tailscale 官方的安裝腳本在偵測到 SteamOS 時，也只是印出「請照 [tailscale-dev/deck-tailscale](https://github.com/tailscale-dev/deck-tailscale) 的說明安裝」。在 Desktop Mode 開終端機，用這個腳本裝好後，Deck 就能加入 tailnet、被 SSH 連入，並當 Moonlight 客戶端從外面串流家裡的遊戲電腦。
+
+> 本文依 2026 年 12 月的 deck-tailscale 腳本原始碼（repo 最後更新 2026 年 10 月）與 Tailscale 官方資料整理，以 Tailscale v1.104 為準。**作者沒有 Steam Deck 實機，以下是對照腳本原始碼與官方文件的整理，沒有實測**；SteamOS 更新後是否仍保留，請在你自己的 Deck 上驗證。
+
+## 為什麼不能直接 pacman
+
+Tailscale 官方部落格的說明是：SteamOS 採 A/B 分區，更新會寫進「另一個」分區並切換過去。如果你解開唯讀鎖、直接改了目前這個分區，更新後系統切到另一個分區，你的變更就不在了，Tailscale 就會在更新後某天突然消失。所以要用設計成能跨更新的安裝方式。
+
+## 安裝（Desktop Mode）
+
+安裝要在 **Desktop Mode** 的終端機（Konsole）做。`sudo` 需要 `deck` 使用者的密碼，沒設過的話先執行 `passwd`。以下是 deck-tailscale README 的步驟：
+
+```sh
+git clone https://github.com/tailscale-dev/deck-tailscale.git ~/deck-tailscale
+sudo -i
+cd ~deck/deck-tailscale
+bash tailscale.sh
+source /etc/profile.d/tailscale.sh
+tailscale up --qr --operator=deck --ssh
+exit
+```
+
+- `tailscale up --qr` 會顯示 QR code，用手機掃描登入，不必在 Deck 上開瀏覽器登入。
+- `--operator=deck` 讓一般的 `deck` 使用者不用 `sudo` 也能下 `tailscale` 指令（例如之後的 `tailscale set`）。
+- `--ssh` 啟用 [Tailscale SSH](/features/tailscale-ssh/)。**README 警告**：用 Tailscale SSH 連進 Deck 去跑更新腳本很可能失敗（腳本會重啟 `tailscaled`，連線會中斷，README 說像是被鎖在 chroot 裡），要更新請走一般的 SSH 或直接在 Deck 上操作。
+- 腳本會下載 Tailscale 當時的**最新穩定版 amd64 tarball**，所以安裝到的版本是執行當下的穩定版，不是固定版本。
+
+腳本做的事（來自 `tailscale.sh` 原始碼）：
+
+- 把 `tailscale` 與 `tailscaled` 放進 `/opt/tailscale/`。
+- 安裝 systemd 服務檔與 override 檔（`/etc/systemd/system/` 下），並**啟用 `tailscaled` 服務**，開機就會自動啟動，不必進 Desktop Mode。
+- 把 `/etc/default/tailscaled` 與 `/etc/profile.d/tailscale.sh` 寫進 `/etc/atomic-update.conf.d/tailscale.conf`，這是 SteamOS 讓特定 `/etc` 檔案在更新時被保留的機制。
+- 如果偵測到舊版用 systemd-sysext 的安裝，會把它移除。
+
+## SteamOS 更新後怎麼辦
+
+腳本把設定檔登記到 atomic-update 清單，目的就是讓更新後還在；但**作者沒有實機驗證每次更新後是否都完整保留**（尤其是大版本更新）。建議更新後做這個檢查：
+
+```sh
+systemctl status tailscaled
+tailscale status
+```
+
+- 服務在跑、`tailscale status` 看得到 tailnet：不用處理。
+- 服務不見或沒啟動：重新執行腳本。腳本會覆寫二進位與服務檔，但會保留 `/etc/default/tailscaled`，並把舊的 override 備份成 `override.conf.bak`。
+
+```sh
+cd ~/deck-tailscale
+git pull
+sudo bash tailscale.sh
+```
+
+升級 Tailscale 本身，README 說 Tailscale 現在可以自己更新：
+
+```sh
+sudo /opt/tailscale/tailscale update
+tailscale set --auto-update
+```
+
+用 `sudo` 時要寫完整路徑 `/opt/tailscale/tailscale`，因為 `/opt/tailscale` 不在 `sudo` 預設的搜尋路徑裡（README 的說明）。
+
+遇到 `invalid value "" for flag -port: can't be the empty string`：README 的解法是刪除 `/etc/default/tailscaled` 再重跑腳本。要解除安裝：`sudo bash uninstall.sh`。
+
+## 金鑰到期
+
+Deck 也是一般裝置，node key 預設 **180 天**到期，到期後就要重新登入（再掃一次 QR code）。Deck 是你自己拿在手上的裝置，通常不需要停用；如果想讓它長期在 tailnet 內可被連，見〈[裝置核准、金鑰到期與 Tailnet Lock](/admin/device-security/)〉。
+
+## 遠端串流：用 Moonlight 與 Sunshine
+
+在外面用 Deck 玩家裡電腦的遊戲，**作者建議用 Moonlight + Sunshine**：兩端都裝 Tailscale，在 Deck 的 Moonlight 手動加入遊戲電腦的 tailnet 位址，不用開埠。完整步驟與 grants 見〈[Moonlight／Sunshine 遊戲串流走 Tailscale](/use-cases/moonlight-sunshine/)〉。
+
+至於 **Steam 內建的 Steam Link／Remote Play** 能不能走 tailnet：作者找不到 Valve 的官方說明提到 VPN，社群的討論也不一致（有人說 Steam Link 偏向區網，有人說能手動輸入 IP），**沒有驗證，也不建議當作可行方案**。如果你自己測成功，請以你的 Steam 與 SteamOS 版本為準。
+
+## 其他用法與限制
+
+- **Gaming Mode 的切換**：社群有 Decky Loader 外掛（如 [tailscale-control](https://github.com/saumya-banthia/tailscale-control)）可以在 Gaming Mode 開關 Tailscale，這是第三方專案，作者沒有試過；Tailscale 官方 repo 上要求官方外掛的 issue（[#10824](https://github.com/tailscale/tailscale/issues/10824)）目前仍是開啟狀態。
+- **傳檔與同步**：Deck 是 Linux 裝置，可以用 [Taildrop](/features/taildrop/) 收檔，或用 [Syncthing 只走 tailnet](/use-cases/syncthing/) 同步存檔；這些都未在 Deck 上實測。
+- **不是官方支援的平台**：Tailscale 沒有為 SteamOS 提供套件或自動安裝，腳本在 `tailscale-dev` 組織下維護，但屬於社群性質的整理，出問題要回到 [deck-tailscale 的 issues](https://github.com/tailscale-dev/deck-tailscale/issues) 討論。
+
+## 常見問題
+
+- **一定要進 Desktop Mode 嗎？** 安裝與登入需要，因為要開終端機。裝好後 `tailscaled` 會開機自動啟動，平常在 Gaming Mode 也在背景運作。
+- **SteamOS 更新後 Tailscale 不見了怎麼辦？** 先用 `systemctl status tailscaled` 檢查，不行就重新執行 deck-tailscale 的 `tailscale.sh`，設定與登入狀態通常不需重做（作者未實測）。
+- **可以用 Flatpak 或 Discover 裝 Tailscale 嗎？** 作者沒有找到 Tailscale 官方的 Flatpak，相關需求（[#8777](https://github.com/tailscale/tailscale/issues/8777)）仍是開啟狀態，本文不涵蓋。
+- **為什麼 Tailscale SSH 連進 Deck 更新會斷？** 因為腳本最後會重啟 `tailscaled`，中斷你的 Tailscale SSH 連線；README 也建議改用一般 SSH 進行更新。
+- **Steam Deck 可以當 exit node 或 subnet router 嗎？** 技術上它就是一台 Linux 機器，但作者沒有驗證，且掌機會休眠，不適合當常駐的網路角色。
+
+## 參考資料
+
+- [tailscale-dev/deck-tailscale（官方組織下的安裝腳本）](https://github.com/tailscale-dev/deck-tailscale)
+- [Installing Tailscale on the Steam Deck（Tailscale 官方部落格）](https://tailscale.com/blog/steam-deck)
+- [tailscale/scripts/installer.sh（SteamOS 分支，指向 deck-tailscale）](https://github.com/tailscale/tailscale/blob/main/scripts/installer.sh)

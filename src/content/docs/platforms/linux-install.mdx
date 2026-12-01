@@ -364,6 +364,8 @@ Raspberry Pi OS 就是以 Debian 為基礎打造的系統，上面的安裝、sy
 - **各代樹莓派的網卡與效能上限**：Pi 3 Model B 及更早機型是 100 Mbps 網卡；Pi 3 Model B+ 雖換上 Gigabit 晶片但受限於 USB 2.0 通道（實測上限約 300 Mbps）；Pi 4 與 Pi 5 才是完整的 Gigabit 乙太網路。在樹莓派上設定 IP forwarding、廣告區網路由、兼任 Exit Node 的取捨與順手當 Wake-on-LAN 發送端的完整步驟，見〈[Raspberry Pi 當 subnet router 兼 exit node 的實作](/use-cases/subnet-router-raspberry-pi/)〉；想拉高轉送吞吐量，記得照〈[UDP GRO forwarding](/performance/udp-gro-forwarding/)〉開啟網卡 offload。
 - **同機跑 Pi-hole 擋廣告**：樹莓派同時跑 Pi-hole 與 Tailscale 時，記得在這台機器執行 `sudo tailscale set --accept-dns=false`，並把 Pi-hole 的監聽模式設為 `Permit all origins`，完整設定見〈[用自架的 Pi-hole 替整個 tailnet 擋廣告](/use-cases/pi-hole/)〉。
 
+Steam Deck 的 SteamOS 是唯讀的 Arch 系統，不能照本文的套件庫做法，見 [Steam Deck 裝 Tailscale](/platforms/steam-deck/)。
+
 ## 參考資料
 
 - [Install Tailscale on Linux（Tailscale 官方文件）](https://tailscale.com/docs/install/linux)

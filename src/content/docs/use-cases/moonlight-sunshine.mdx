@@ -88,7 +88,7 @@ Moonlight 的自動發現靠 mDNS 廣播，只在同一個實體區網裡有效�
 
 ### Steam Deck
 
-Steam Deck 要在 **Desktop mode** 操作。SteamOS 的根檔案系統預設**唯讀**，直接 `pacman -S tailscale` 會在系統更新後被清掉，所以用官方維護的安裝腳本 [tailscale-dev/deck-tailscale](https://github.com/tailscale-dev/deck-tailscale)：它用 systemd-sysext 把 Tailscale 疊加進系統，不破壞唯讀分區，SteamOS 更新後也還在。Moonlight 本身直接從 **Discover** 商店安裝即可。
+Steam Deck 要在 **Desktop mode** 操作。SteamOS 的根檔案系統預設**唯讀**，直接 `pacman -S tailscale` 會在系統更新後被清掉，所以用 [tailscale-dev/deck-tailscale](https://github.com/tailscale-dev/deck-tailscale) 安裝腳本：它把 Tailscale 放進 `/opt/tailscale/`、啟用 systemd 服務，並把設定檔登記到 SteamOS 的 atomic-update 清單，目的是讓更新後保留；更新後要檢查、必要時重跑腳本，細節見 [Steam Deck 裝 Tailscale](/platforms/steam-deck/)。Moonlight 本身直接從 **Discover** 商店安裝即可。
 
 ### Android 掌機
 
