@@ -31,6 +31,8 @@ Tailscale 允許自己架 DERP 伺服器（`derper`），加到 tailnet 的 DERP
 - **連 Peer Relay 都用不了**：例如某些裝置所在的網路只允許 TCP 443 出去，UDP 全擋。這時只有 DERP 這種走 HTTPS 的中繼能用，自架一台在台灣可以降低延遲。
 - 想把 DERP 的延遲從「台灣到香港」縮短到「台灣到台灣」，而且願意承擔維運成本。
 
+出差到網路受限的地區、官方 DERP 不穩時的分層排查，見〈[中國出差連得回台灣嗎](/troubleshooting/china-travel/)〉，該文也說明自架 DERP 幫不上控制平面連線。
+
 ## 限制
 
 - 自架的 DERP **不支援裝置分享**等跨 tailnet 的功能。
