@@ -56,7 +56,7 @@ spec:
 
 ## Debug endpoints
 
-開啟後在名為 `debug` 的 container port 上提供 Go `net/http/pprof` 的 `/debug/metrics` 與 `/debug/pprof/`。官方**不建議**在 production 使用（endpoints 不穩定、可能隨時改）：
+開啟後在名為 `debug` 的 container port 上提供 Go `net/http/pprof` 的 `/debug/metrics` 與 `/debug/pprof/`。官方**不建議**在 production 使用（endpoints 不穩定、可能隨時改）。下面是官方範例的組合：開 metrics、明確關掉 debug；要開 debug 就把 `debug.enable` 改成 `true`：
 
 ```yaml
 apiVersion: tailscale.com/v1alpha1

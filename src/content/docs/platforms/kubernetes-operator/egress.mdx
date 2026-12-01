@@ -174,7 +174,7 @@ ts.net:53 {
 kubectl rollout restart deployment coredns -n kube-system
 ```
 
-nameserver 會把 tailnet 裝置的 MagicDNS 名稱對應到叢集內 egress 代理的 Pod IP（Ingress 代理的 `*.ts.net` 名稱也會解析，但 Ingress 要另加 `tailscale.com/experimental-forward-cluster-traffic-via-ingress` 註解，見 [Ingress 子頁](/platforms/kubernetes-operator/ingress/)）。驗證：
+nameserver 會把 tailnet 裝置的 MagicDNS 名稱對應到叢集內 egress 代理的 Pod IP（Ingress 代理的 `*.ts.net` 名稱也會解析，但 Ingress 要另加 `tailscale.com/experimental-forward-cluster-traffic-via-ingress` 註解，讓代理能從 Pod IP 連入。注意這條路徑的流量不走 tailnet tunnel，**不受 tailnet ACL 管**，v1.104.7 的 `DNSConfig` 型別註解要求改用 Kubernetes NetworkPolicy 收斂存取）。驗證：
 
 ```bash
 kubectl run -it --rm dns-test --image=busybox -- nslookup <裝置>.<你的 tailnet>.ts.net

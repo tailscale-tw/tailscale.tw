@@ -44,18 +44,18 @@ operator 本身是一組 Deployment，裝在 `tailscale` namespace，管理 CRD 
 
 v1.104.7 的 operator 一共安裝八個 CRD：
 
-| CRD                                                                 | 作用                                                                                                                                                                          |
-| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Connector](/platforms/kubernetes-operator/connector/)              | 在叢集內跑一台 subnet router、exit node 或 app connector。                                                                                                                    |
-| [ProxyGroup](/platforms/kubernetes-operator/proxygroup-proxyclass/) | 一組 ingress／egress／kube-apiserver 代理節點，提供高可用與多資源共用。                                                                                                       |
-| [ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/) | 客製化 operator 建立的代理（StatefulSet 參數、metrics、Let's Encrypt staging、static endpoints 等）。                                                                         |
-| DNSConfig                                                           | 讓叢集內的 workload 能解析 tailnet 的 MagicDNS 名稱（見 [Egress](/platforms/kubernetes-operator/egress/)）。                                                                  |
-| Recorder                                                            | 部署 tsrecorder 節點錄製 SSH session。官方已停止提供 tsrecorder，既有用戶支援到 2027 年 8 月（見 [API server proxy](/platforms/kubernetes-operator/api-server-proxy/)）。     |
-| Tailnet                                                             | 指定 operator 使用的 tailnet 與憑證，一個 operator 可同時管理多個 tailnet 的資源（見 [Workload identity 與多 tailnet](/platforms/kubernetes-operator/workload-identity/)）。  |
-| PeerRelay（1.102 新增）                                             | 在叢集內跑 Peer Relay 節點，NAT 環境無法直連時改由它轉送（概念見 [Peer Relay](/features/peer-relay/)，用法見 [PeerRelay 子頁](/platforms/kubernetes-operator/peer-relay/)）。 |
-| ProxyGroupPolicy                                                    | 以 namespace 為單位，限定哪些 ProxyGroup 可以被該 namespace 的 Ingress／Service 使用。                                                                                        |
+| CRD                                                                 | 作用                                                                                                                                                                               |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Connector](/platforms/kubernetes-operator/connector/)              | 在叢集內跑一台 subnet router、exit node 或 app connector。                                                                                                                         |
+| [ProxyGroup](/platforms/kubernetes-operator/proxygroup-proxyclass/) | 一組 ingress／egress／kube-apiserver 代理節點，提供高可用與多資源共用。                                                                                                            |
+| [ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/) | 客製化 operator 建立的代理（StatefulSet 參數、metrics、Let's Encrypt staging、static endpoints 等）。                                                                              |
+| DNSConfig                                                           | 讓叢集內的 workload 能解析 tailnet 的 MagicDNS 名稱（見 [Egress](/platforms/kubernetes-operator/egress/)）。                                                                       |
+| Recorder                                                            | 部署 tsrecorder 節點錄製 SSH session。官方已停止提供 tsrecorder，既有用戶支援到 2027 年 8 月（見 [API server proxy](/platforms/kubernetes-operator/api-server-proxy/)）。          |
+| Tailnet                                                             | 指定 operator 使用的 tailnet 與憑證，一個 operator 可同時管理多個 tailnet 的資源（見 [Workload identity 與多 tailnet](/platforms/kubernetes-operator/workload-identity/)）。       |
+| PeerRelay（1.102 新增）                                             | 在叢集內跑 Peer Relay 節點，NAT 環境無法直連時改由它轉送（概念見 [Peer Relay](/features/peer-relay/)，用法見 [PeerRelay 子頁](/platforms/kubernetes-operator/peer-relay/)）。      |
+| ProxyGroupPolicy                                                    | 以 namespace 為單位，限定哪些 ProxyGroup 可以被該 namespace 的 Ingress／Service 使用（用法見 [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)）。 |
 
-ProxyGroupPolicy 的詳細用法會在後續文章補上。
+ProxyGroupPolicy 的用法見 [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)。
 
 ## 安裝
 
@@ -169,7 +169,7 @@ k3s 預設內建兩個會跟你搶資源的元件，安裝與設定時要特別�
 
 - 代理節點都帶 `tag:k8s`，所以 `dst` 對準 `tag:k8s`、`ip` 只開必要的埠。
 - 用 L3 暴露資料庫時，把對應埠（例如 `tcp:5432`）加進 `ip`。
-- 若還用 API server proxy，要另外放行對 `tag:k8s-operator` 的 443 連線。
+- 若還用 API server proxy，要另外放行連線，`dst` 依模式不同：in-process 模式（operator 自己當代理）對準 `tag:k8s-operator`、開 443；`type: kube-apiserver` 的 ProxyGroup 對準代理自己的 tag（預設 `tag:k8s`），80 與 443 都要放行。細節見 [API server proxy](/platforms/kubernetes-operator/api-server-proxy/)。
 
 規則的寫法見 [ACL / Grants 入門](/admin/acl-grants/)。
 
