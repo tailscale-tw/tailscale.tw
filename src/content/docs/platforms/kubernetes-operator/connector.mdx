@@ -145,7 +145,7 @@ ts-pod-cidrs   10.42.0.0/16   false        false            ConnectorCreated  1m
 
 - **subnet router 和 exit node 能並存嗎？** 可以放在同一個 Connector；但 subnet router 關掉 SNAT 時，官方建議不要把 exit node 放同一台節點。
 - **app connector 能和其他角色並存嗎？** 不能。`appConnector` 與 `subnetRouter`、`exitNode` 互斥，operator 的 validate 邏輯會拒絕。
-- **replicas 大於 1 時要注意什麼？** 必須用 `hostnamePrefix`，不能用 `hostname`。
+- **replicas 大於 1 時要注意什麼？** 必須用 `hostnamePrefix`，不能用 `hostname`（這是 Connector 自己的多副本；要跨 Ingress／Service 共用高可用代理，另見 [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)）。
 - **怎麼知道 Connector 建好了？** `kubectl get connector` 的 `Status` 欄位變 `ConnectorCreated`；或 `kubectl wait --for condition=ConnectorReady=true`。
 - **4via6 是什麼？** IPv4 網段重疊時，用 `tailscale debug via <site-id> <網段>` 把 IPv4 網段編碼成 IPv6 路由，放進 `advertiseRoutes` 廣告。
 - **app connector 的 egress IP 在哪裡查？** 官方不會自動顯示，到 Admin console 的 Machines 頁面查該節點的 IP。
