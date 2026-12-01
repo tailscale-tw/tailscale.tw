@@ -1,0 +1,150 @@
+---
+title: 加入 tailnet 之後關掉公開埠：localhost、ufw 與 Docker 的坑
+description: 裝了 Tailscale 不會自動關掉公網上的 SSH 或資料庫埠。本文說明 127.0.0.1 服務怎麼讓 tailnet 連得到、關公開埠的安全順序，以及 Docker 會繞過 ufw 的陷阱。
+sidebar:
+  order: 5
+  label: 關掉公開埠
+---
+
+Tailscale 只負責讓裝置之間有一條加密通道，**不會替你關掉原本就暴露在公網的服務**。如果 VPS 的 SSH（22）或資料庫（5432）本來就對全世界開放，裝完 Tailscale 之後它們還是開著。要真的收斂攻擊面，得自己做三件事：讓服務能從 tailnet 連到、確認 tailnet 連得上之後才關公開規則，以及處理 Docker 會繞過 `ufw` 的問題。
+
+> 本文依 2026 年 12 月查閱的 Tailscale 與 Docker 官方文件整理，指令範例以 Ubuntu 與 `ufw` 為主，未在特定 Tailscale 版本重新實測。Docker 的行為會隨 Engine 版本與防火牆後端（iptables 或 nftables）不同，請以你實際的版本為準。
+
+## 先判斷：服務現在綁在哪個位址
+
+連不上的原因，多半出在服務只綁在 `127.0.0.1`（loopback）。這種服務只接受**同一台機器**自己發起的連線，從 tailnet 上另一台裝置連過來，目的位址是這台機器的 Tailscale IP（`100.x.y.z`），根本不是 loopback，所以連不到。加入 tailnet 不會改變這件事。
+
+用 `ss` 看服務實際監聽的位址：
+
+```bash
+sudo ss -tlnp | grep 3000
+```
+
+看輸出最前面的本機位址欄：
+
+| 看到的位址               | 意思                                                 |
+| ------------------------ | ---------------------------------------------------- |
+| `127.0.0.1:3000`         | 只有本機能連，tailnet 與公網都連不到                 |
+| `100.x.y.z:3000`         | 只綁在 Tailscale IP，只有 tailnet 能連               |
+| `0.0.0.0:3000`／`*:3000` | 綁在所有介面，**公網也連得到**（有防火牆擋的話除外） |
+
+## 讓 loopback 服務從 tailnet 連得到
+
+兩種做法，依需求二選一。
+
+### 做法一：用 Tailscale Serve 代理
+
+服務維持綁 `127.0.0.1`，讓 Tailscale 當它的前門：
+
+```bash
+tailscale serve 3000
+```
+
+官方文件說明，這會把 tailnet 上的請求代理到 `http://127.0.0.1:3000`，並用 `裝置名.tailnet 名.ts.net` 的網域、自動配發的憑證提供 HTTPS。Serve 只對 tailnet 內開放；要公開到網際網路得另外用 [Funnel](/features/funnel/)。前景執行的 `serve` 在重開機後需要重新啟動，要常駐請加 `--bg`。完整用法見 [Tailscale Serve](/features/serve/)。
+
+這是最省事也最安全的做法：服務本身仍然碰不到公網，也不需要改它的設定檔。
+
+### 做法二：讓服務改綁 Tailscale IP
+
+純 TCP 服務（例如資料庫）其實也能維持綁 `127.0.0.1`，用 Serve 的 `--tcp` 或 `--tls-terminated-tcp` 轉發，見 [Tailscale Serve](/features/serve/)。Serve 處理不了的是 UDP（例如多數遊戲伺服器），或不適合走代理的情境，這時可以讓服務直接綁在 tailnet 位址。先用 `tailscale ip -4` 查這台機器的 `100.x.y.z`，再把服務的 bind 設定改成那個位址。不同軟體的設定名稱不同，常見的是 `--bind`、`listen_addresses`（PostgreSQL）或 `bind-address`。
+
+注意 Tailscale 必須先啟動、介面先出現，服務才綁得上這個位址。用 systemd 管理的話，記得讓服務排在 `tailscaled.service` 之後（`After=tailscaled.service`）。
+
+## 關公開埠的安全順序
+
+最怕的情境是：規則關了，tailnet 的那條路卻沒通，把自己鎖在門外。照這個順序做：
+
+1. **確認 tailnet 連得上。** 從另一台已加入 tailnet 的裝置，用 Tailscale IP 或 MagicDNS 名稱連一次，例如 `ssh user@db-1`。
+2. **新增 tailnet 介面的放行規則。** 用 `ufw` 的話：
+
+   ```bash
+   sudo ufw allow in on tailscale0
+   ```
+
+3. **開第二條連線驗證。** 原本那條連線先不要斷，另開一個終端機用 tailnet 位址再登入一次。
+4. **移除公開規則。** 例如 `sudo ufw delete allow 22/tcp`，再用 `sudo ufw status numbered` 確認結果。
+5. **從外部確認真的關了。** 在不屬於 tailnet 的機器上對公網 IP 掃一次（例如 `nc -vz <公網 IP> 22`），應該連不上。
+
+[Tailscale SSH](/features/tailscale-ssh/) 也值得一併考慮：開啟後 SSH 的認證與存取控制交給 Tailscale 的身分與 ACL，公網的 22 埠（甚至 `sshd` 本身）就可以放心關掉。但開啟 Tailscale SSH 只會接管 Tailscale IP 上的 22 埠，**不會**自動關閉原本監聽公網的 `sshd`，公開規則仍要照下面的順序自己移除。
+
+### 注意：`allow in on tailscale0` 等於信任整條隧道
+
+`ufw allow in on tailscale0` 的意思是「從 tailnet 進來的所有流量都放行」，主機防火牆這一層不會再區分是誰、連哪個埠。真正決定「誰能連到哪裡」的是 tailnet 的 policy（ACL 或 grants）。新建立的 tailnet 預設是全開，裝置一多就該收斂，見 [ACL / Grants 入門](/admin/acl-grants/)。
+
+想在主機端也收斂的話，可以只放行需要的埠，例如 `sudo ufw allow in on tailscale0 to any port 22 proto tcp`，寫法可參考 [遊戲私服那篇](/use-cases/game-server-with-friends/) 的防火牆一節。
+
+## Docker 發布的埠會繞過 ufw
+
+這是最容易踩到、也最危險的一個。你在 `ufw` 設了 `deny`，但 `docker run -p 5432:5432` 或 Compose 裡的 `ports:` 發布出去的埠，**從公網照樣連得到**。
+
+原因在於 Docker 官方文件說得很清楚：Docker 在 `nat` table 處理容器流量，封包在到達 `ufw` 使用的 `INPUT`／`OUTPUT` chain 之前就被轉送，所以等於忽略了你的防火牆設定，官方也直接說 Docker 與 `ufw` 不相容。Docker 對發布埠的預設也是綁在所有位址，官方文件說這可能讓埠對外網可見。
+
+所以「`ufw` 看起來有擋」不能當作證據，要實際從外部掃描確認。
+
+### 解法一：發布時綁定位址（最簡單）
+
+在 `-p` 前面加上主機位址：
+
+```bash
+# 只有這台主機自己連得到
+docker run -p 127.0.0.1:8080:80 nginx
+```
+
+官方文件說明，綁定 `127.0.0.1`（或 `::1`）時只有 Docker 主機本身能存取。綁在 loopback 之後，再用上面的 [Tailscale Serve](#做法一用-tailscale-serve-代理) 當前門，就能讓 tailnet 連進來，同時公網完全碰不到。Compose 的 `ports:` 也可以寫成 `"127.0.0.1:8080:80"` 的形式，這是 `-p` 語法的對應寫法，不過官方頁面只用 `docker run` 舉例。
+
+綁定到 `100.x.y.z` 的話則要小心：官方文件指出，綁定特定的非 loopback 位址並不保證只有那張介面連得進來；主機若開啟 IP forwarding，已發布的埠有可能被其他介面直接路由進來。所以**在能用 loopback 加 Serve 的情況下，優先用 loopback**。
+
+想把所有容器的預設綁定位址一次改掉，可以在 Docker daemon 設定 `"ip": "127.0.0.1"`，但這只影響預設的 bridge 網路，用法請看官方 [port publishing](https://docs.docker.com/engine/network/port-publishing/) 文件。
+
+### 解法二：用 Tailscale sidecar，根本不發布埠
+
+讓容器走 Tailscale 容器的網路空間（`network_mode: service:ts-xxx`），應用容器自己不寫 `ports:`，tailnet 內的存取走 sidecar。這樣主機上沒有任何發布的埠，也就沒有 `ufw` 被繞過的問題。完整寫法見 [Docker 的 Tailscale sidecar](/use-cases/docker-sidecar/)。
+
+### 解法三：在 DOCKER-USER 加規則（進階）
+
+如果非得讓 `0.0.0.0` 發布的埠留著，只能在 Docker 的 `DOCKER-USER` chain 加 iptables 規則。官方文件說明這個 chain 專門放使用者自訂規則，會比 Docker 自己的規則先處理，例如只允許特定來源 IP：
+
+```bash
+sudo iptables -I DOCKER-USER -i eth0 ! -s 192.0.2.2 -j DROP
+sudo iptables -I DOCKER-USER -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+```
+
+因為 `-I` 會把規則插到最前面，後執行的放行規則反而排在 `DROP` 之前。**少了 `ESTABLISHED,RELATED` 這條，容器主動發起的對外連線（DNS、套件更新、外部 API）從 `eth0` 回來的回應封包也會被丟掉**，容器就連不出去了。官方在同一段有特別提醒。
+
+另外兩個容易出錯的地方：
+
+- 封包到 `DOCKER-USER` 時已經過 DNAT，規則**只能比對容器內部的 IP 與埠**，不是你在 `-p` 寫的主機埠。要比對原始位址，得用 conntrack 擴充（如 `--ctorigdstport`），官方也提醒這可能影響效能。
+- IPv6 要另外用 `ip6tables` 寫一份，否則 IPv6 的路徑還是開著。
+
+這條路維護成本高，Docker 重啟或升級後也要重新確認規則還在。一般情況優先用前兩種解法。
+
+## Tailscale 本身需要開哪些埠
+
+很多人在關防火牆時會擔心把 Tailscale 自己擋掉。依官方的防火牆埠說明，**多數情況下不需要為 Tailscale 開任何入站埠**，需要的是出站：
+
+| 方向 | 埠             | 用途                                        |
+| ---- | -------------- | ------------------------------------------- |
+| 出站 | TCP 443        | 連協調伺服器與 DERP 中繼                    |
+| 出站 | UDP 3478       | STUN，探測公網位址與 NAT 類型               |
+| 出站 | UDP 41641      | 直連的 WireGuard 預設來源埠                 |
+| 出站 | TCP 80（選用） | 協調伺服器的 HTTP 連線、captive portal 偵測 |
+
+`ufw default allow outgoing` 的預設就涵蓋這些。如果兩端都在比較嚴格的 NAT 後面，額外放行 UDP 41641 入站（`sudo ufw allow 41641/udp`）可以提高直連的機率，但這是優化，不是必要條件。直連與中繼的差別見 [直連與 DERP 中繼](/troubleshooting/direct-vs-derp/)。
+
+## 這樣做能擋住什麼、擋不住什麼
+
+| 能防的                                         | 防不到的                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------- |
+| 公網掃描到 SSH、資料庫等被關掉的埠             | 你**沒有關**的其他公開服務（網站、其他埠）                          |
+| 節點之間的通訊被竊聽（WireGuard 端對端加密）   | tailnet 內已被入侵的裝置：它是合法的對等節點，能做的事取決於 policy |
+| 弱密碼的服務被暴力破解（因為公網不再看得到它） | 登入 Tailscale 的帳號被盜：有帳號的人就能把裝置加進 tailnet         |
+
+最後一列是最容易被忽略的：Tailscale 把信任交給你的身分提供者（Google、GitHub、Microsoft 等），所以那個帳號務必開啟兩步驟驗證，並考慮開啟[裝置核准與 Tailnet Lock](/admin/device-security/)。如果連控制平面也想自己掌握，可以看 [Headscale 的代價](/getting-started/headscale/)。
+
+## 常見問題
+
+- **裝了 Tailscale 之後，公網的 SSH 會自動關掉嗎？** 不會。Tailscale 只增加一條 tailnet 的路，原本的公開埠要自己用防火牆或雲端安全群組關掉。
+- **服務綁 `127.0.0.1`，為什麼 tailnet 連不上？** 因為 tailnet 流量的目的位址是這台機器的 Tailscale IP，不是 loopback。用 `tailscale serve <埠>` 代理，或讓服務改綁 Tailscale IP。
+- **`ufw deny` 了某個埠，為什麼 Docker 發布的那個埠還是連得到？** 因為 Docker 的 NAT 規則在 `ufw` 使用的 chain 之前就處理了封包。改成發布時綁 `127.0.0.1`、用 sidecar，或在 `DOCKER-USER` 寫規則。
+- **關公開規則前要先做什麼？** 先從另一台 tailnet 裝置確認連得上，新增 `tailscale0` 的放行規則，開第二條連線驗證成功，才移除公開規則。
+- **關掉公開埠之後，還需要在防火牆放行 Tailscale 嗎？** 通常不用入站規則；只要允許出站的 TCP 443（以及建議的 UDP 3478、41641）即可。
