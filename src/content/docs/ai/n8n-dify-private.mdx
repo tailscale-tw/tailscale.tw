@@ -1,6 +1,6 @@
 ---
 title: n8n／Dify 自動化流程只留在 tailnet：Serve、webhook 與最小權限
-description: 自架 n8n 或 Dify 不必開公開埠：用 Tailscale Serve 只讓 tailnet 連得到編輯器，需要外部 webhook 時再用 Funnel 單獨開一個連接埠，並用 tag 與 grants 限制它能碰的 LLM 與內部 API
+description: 自架 n8n 或 Dify 不必開公開埠：自架 n8n、Dify 用 Serve 只開給 tailnet，webhook 另開 Funnel 連接埠，再用 tag 與 grants 限制它能碰的 LLM 與內部 API
 sidebar:
   order: 15
   label: n8n／Dify 私有化
@@ -18,7 +18,7 @@ n8n 的編輯器、Dify 的 console 一旦被人登入，對方就能：
 - 建立能執行任意程式碼的 workflow（n8n 的 Code node、Dify 的 code 與 HTTP Request 節點）。
 - 透過 workflow 打到你家或公司內網的任何服務。
 
-這些平台本身有登入頁，但把登入頁放在公網上，等於每天承受掃描與暴力破解，也要自己負責即時更新。放進 tailnet 之後，沒有 tailnet 身分的人根本連不到，攻擊面小得多。想先確認機器上有哪些埠暴露在外，見 [加入 tailnet 之後關掉公開埠](/troubleshooting/close-public-ports/)。
+這些平台本身有登入頁，但把登入頁放在公網上，等於每天承受掃描與暴力破解，也要自己負責即時更新。放進 tailnet 之後，沒有 tailnet 身分的人根本連不到，攻擊面小得多。同樣的「後端綁 loopback、Serve 對外」做法也用在 [OpenClaw／Hermes](/ai/openclaw-hermes/) 這類個人助理。想先確認機器上有哪些埠暴露在外，見 [加入 tailnet 之後關掉公開埠](/troubleshooting/close-public-ports/)。
 
 ## 第一步：後端只聽 localhost，Serve 發 HTTPS
 
@@ -75,7 +75,12 @@ services:
   nginx:
     ports: !override
       - "127.0.0.1:8080:80"
+  plugin_daemon:
+    ports: !override
+      - "127.0.0.1:5003:5003"
 ```
+
+`plugin_daemon` 是 Dify 預設就會啟動的外掛服務，官方 compose 把它的遠端除錯埠 5003 發佈到 `0.0.0.0`，一樣要收回 loopback（不需要遠端外掛除錯的話，可改寫成 `ports: !override []` 完全不發佈）。向量資料庫等選用服務只有啟用對應 profile 時才會發佈埠，用 `COMPOSE_PROFILES` 選了哪些，就要逐一檢查。
 
 再讓 Serve 轉到這個埠：
 
