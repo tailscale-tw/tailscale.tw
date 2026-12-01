@@ -121,7 +121,7 @@ spec:
       - "fd7a:115c:a1e0:b1a:0:7:a01:100/120"
 ```
 
-官方 Connector 文件把 4via6 列為支援的路由類型，v1.102.0 起的原始碼（`k8s-operator/apis/v1alpha1/types_connector.go` 的欄位註解）也明言 `advertiseRoutes` 接受 4via6 路由，本文以 v1.104.7 核對。4via6 的概念與限制見官方 [4via6 subnet routers](https://tailscale.com/docs/features/subnet-routers/4via6-subnets) 文件。
+官方 Connector 文件把 4via6 列為支援的路由類型，v1.102.0 起的原始碼（`k8s-operator/apis/v1alpha1/types_connector.go` 的欄位註解）也明言 `advertiseRoutes` 接受 4via6 路由，本文以 v1.104.7 核對。4via6 的概念與限制見官方 [4via6 subnet routers](https://tailscale.com/docs/features/subnet-routers/4via6-subnets) 文件。出於安全考量，官方要求 4via6 subnet router 升級到 Tailscale v1.102.3 以上（[TS-2026-011](https://tailscale.com/security-bulletins#ts-2026-011)），operator 與 Connector 代理的版本若比這舊，請先升級。
 
 ## kubectl get connector 的狀態判讀
 
