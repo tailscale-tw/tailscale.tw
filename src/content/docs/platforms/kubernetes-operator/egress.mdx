@@ -182,6 +182,30 @@ kubectl run -it --rm dns-test --image=busybox -- nslookup <裝置>.<你的 tailn
 
 `DNSConfig` 是 singleton——一個叢集只能有一個。用 `kube-dns` 的叢集（部分 GKE 設定）改 stub domain 的方式見官方 GKE 文件。MagicDNS 名稱的來龍去脈見 [MagicDNS](/features/magicdns/)。
 
+### 副本數與固定 nameserver 位址
+
+兩個 `spec.nameserver` 欄位在官方 [DNSConfig 概念頁](https://tailscale.com/docs/kubernetes-operator/concepts/dnsconfig)沒有說明，以下以 v1.104.7 的 `api.md` 與 `k8s-operator/reconciler/nameserver/nameserver.go` 為準：
+
+- **`service.clusterIP`**：固定 nameserver Service 的 ClusterIP。`status.nameserver.ip` 就是這個 Service 的 ClusterIP，而 `api.md` 明言**刪掉重建 DNSConfig 後 IP 會變**——CoreDNS 的 stub domain 填的是舊 IP，DNSConfig 重建後要回頭改叢集 DNS。先釘一個 Service CIDR 內沒被佔用的位址，之後重建就不用再動 CoreDNS。
+- **`replicas`**：nameserver 的副本數，預設 1（`api.md`：Replicas specifies how many Pods to create. Defaults to 1）。
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: DNSConfig
+metadata:
+  name: ts-dns
+spec:
+  nameserver:
+    image:
+      repo: tailscale/k8s-nameserver
+      tag: unstable
+    service:
+      clusterIP: 10.43.0.53
+    replicas: 2
+```
+
+`clusterIP` 要落在叢集的 Service CIDR 內、且目前沒被其他 Service 佔用（上例的 `10.43.0.53` 只是示範；k3s 預設 Service CIDR 是 `10.43.0.0/16`，見 [Connector 子頁](/platforms/kubernetes-operator/connector/)）。
+
 ## 反向用法：把雲端資料庫暴露給 tailnet
 
 同一個 ExternalName Service 也可以反著用：把叢集外的雲端服務（例如 AWS RDS）接給 tailnet。只要服務的 DNS 名稱在叢集內解析得到，就建一個 ExternalName Service，加 `tailscale.com/expose: "true"` 註解、`externalName` 寫服務的 DNS 名稱：
@@ -214,6 +238,7 @@ psql -h ${rds_magic_dns_name} -U postgres
 - **Pod 能直接用 tailnet IP 連目標嗎？** 不能（官方註明 Pod 無法用 tailnet 的原始 IP 直連目標）；走 Service 的 ClusterIP，或配 DNSConfig 後用 MagicDNS 名稱。
 - **正式環境要用 HA 嗎？** 官方建議；HA egress 有 graceful failover。
 - **叢集內解析不到 `.ts.net`？** 建 DNSConfig + 在 CoreDNS 加 `ts.net` stub domain；DNSConfig 一個叢集只能有一個。
+- **DNSConfig 重建後 nameserver 的 IP 會變嗎？** 會。`status.nameserver.ip` 是 nameserver Service 的 ClusterIP，刪掉重建會重新分配；用 `spec.nameserver.service.clusterIP` 固定，就不用回頭改 CoreDNS 的 stub domain。
 - **反過來要把雲端服務接給 tailnet？** ExternalName Service 加 `tailscale.com/expose: "true"`（或 Connector 的 subnet router 廣告 CIDR）。
 
 ## 參考資料

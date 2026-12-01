@@ -98,6 +98,31 @@ spec:
 - 預設只開 443。要讓 HTTP 自動跳 HTTPS，加 `tailscale.com/http-redirect: "true"` 註解（會另開 80 埠）。
 - 想公開到網際網路（不必裝 Tailscale 就能連），加 `tailscale.com/funnel: "true"` 註解，見下方〈用 Funnel 公開到網際網路〉與 [Tailscale Funnel](/features/funnel/)。
 
+### 用 `defaultBackend` 接住 `/` 的流量
+
+標準 Ingress 的 `spec.defaultBackend` 也支援：operator 把它對應到 Serve 設定的 `/` 路徑，當成沒有其他路徑規則命中時的後端。寫法與一般後端相同：
+
+```yaml
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service:
+      name: my-app
+      port:
+        number: 80
+  tls:
+    - hosts:
+        - my-app
+```
+
+v1.104.7 的 `cmd/k8s-operator/ingress.go`（第 371 行）先以 `addIngressBackend(ing.Spec.DefaultBackend, "/")` 把 `defaultBackend` 註冊成 `/`，再依序加入各 rule 的 path；ProxyGroup 型 Ingress（`ingress-for-pg.go`）呼叫同一支 `handlersForIngress`，所以兩種模式都吃。細節：
+
+- 與 `rules` 並存時，`defaultBackend` 的 `/` 先註冊、rule 的 path 後覆蓋：某條 rule 的 path 剛好是 `/` 時以該 rule 為準，其餘請求由 `defaultBackend` 接住。
+- 後端只能是 Service：寫 `resource` 後端不會生效，operator 只會發 `InvalidIngressBackend` 事件（backend is missing service）。
+- 埠的處理與一般後端相同：port 是 443 或埠名是 `https` 時以 `https+insecure://` 轉發（不驗證上游憑證），其餘用 `http://`。
+
+官方 L7 Ingress 文件目前沒有說明 `defaultBackend`，以上以原始碼為準；站內 [多叢集](/platforms/kubernetes-operator/multi-cluster/) 的範例就是只有 `defaultBackend`、沒有 `rules` 的寫法。
+
 ## 用 Funnel 公開到網際網路
 
 Funnel 讓外面的人不必裝 Tailscale 就能連上叢集裡的服務。開之前要在 ACL 的 `nodeAttrs` 給代理節點的 tag 加上 `funnel` 屬性，否則不會生效：
@@ -222,6 +247,7 @@ HA 模式有一個重要差異：存取控制的對象不再是代理節點，�
 - **撞額度了怎麼辦？** 測試用 staging 環境（`ProxyClass` 的 `useLetsEncryptStagingEnvironment`）；大型部署分批上線；真的不夠就向 Let's Encrypt 申請調整額度。
 - **正式環境要用 ProxyGroup 嗎？** 官方建議用。HA 模式的存取控制對象是 Tailscale Service（`svc:` 名稱或 `tailscale.com/tags` 的 tag），不是代理節點的 `tag:k8s`。
 - **多個叢集共用同一個服務名稱？** 各叢集用相同的 `tls.hosts` 與各自的 ProxyGroup，就會註冊成同一個 Tailscale Service 的後端（就近選路需 Premium／Enterprise），見 [多叢集](/platforms/kubernetes-operator/multi-cluster/)。
+- **`defaultBackend` 和 `rules` 可以並用嗎？** 可以。`defaultBackend` 對應 `/` 路徑、rule 的 path 依序覆蓋；某條 rule 的 path 就是 `/` 時以該 rule 為準。
 - **想反過來讓叢集內的 Pod 連到 tailnet 上的裝置？** 那是 egress 的方向，見 [Egress](/platforms/kubernetes-operator/egress/)。
 
 ## 參考資料
