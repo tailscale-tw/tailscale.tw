@@ -73,6 +73,8 @@ sidebar:
            - nginx
    ```
 
+   `defaultBackend` 的行為（對應 `/`、與 `rules` 並存、`host` 條件）見 [Ingress 子頁](/platforms/kubernetes-operator/ingress/)。
+
 3. 驗證：`kubectl get ingress nginx` 看名稱；`curl -ksS https://nginx.<tailnet>.ts.net`（staging 憑證要 `-k`）；到 Admin console 的 [Services](https://console.tailscale.com/admin/services) 頁確認**兩個叢集**的 proxy pods 都列為這個 Service 的 backends。測試完把 ProxyClass 的 `useLetsEncryptStagingEnvironment` 改回 `false` 換正式憑證。
 
 官方教學的完整前置（兩個叢集、每叢集都裝 operator、HA 權限、`autoApprovers` services、開啟 regional routing、用戶端接受路由）見[官方 multi-cluster 頁](https://tailscale.com/docs/kubernetes-operator/ingress/multi-cluster)。上面 L7（Ingress）的做法，L3（Service 加 `tailscale.com/expose` 或 `loadBalancerClass`）也適用（官方註明）。切換到 MagicRoute 時，Tailscale Service 與 Ingress 資源**都不用重建**，選路直接改依優先分數（官方文件）。
