@@ -28,7 +28,7 @@ spec:
 
 - **`ingress`**：把叢集內的服務暴露給 tailnet。
 - **`egress`**：讓叢集內的 Pod 連到 tailnet 上的裝置（用法見 [Egress](/platforms/kubernetes-operator/egress/)）。
-- **`kube-apiserver`**：把 Kubernetes API server 接到 tailnet（可選 auth／noauth 模式）。
+- **`kube-apiserver`**：把 Kubernetes API server 接到 tailnet（可選 auth／noauth 模式，用法見 [API server proxy](/platforms/kubernetes-operator/api-server-proxy/)）。
 
 建立一個 ProxyGroup 時，operator 會在 `tailscale` namespace 建立：每個副本一組 config／state Secret、ProxyGroup 專用的 ServiceAccount／Role／RoleBinding、副本數等於 `spec.replicas` 的 StatefulSet、放 L7 Serve 設定或 L3 DNAT 規則的 ConfigMap；設了 static endpoints 時，再為每個副本建一個 NodePort Service。
 

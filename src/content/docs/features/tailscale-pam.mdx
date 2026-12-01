@@ -201,7 +201,7 @@ Admin console 的 **Sessions** 頁面會記錄每次連線，**成功與被拒�
 | HTTP       | 啟用錄影後可回放瀏覽器操作                                 |
 | S3         | S3 API 請求紀錄                                            |
 
-錄影要在**各服務**上分別啟用。這取代了先前的 [Tailscale SSH 工作階段錄影（tsrecorder）](/features/ssh-session-recording/)：`tsrecorder` 已不再提供給新使用者，既有支援預計 2027 年 8 月結束；官方介紹 PAM 的頁面沒有提到從 `tsrecorder` 遷移的步驟。
+錄影要在**各服務**上分別啟用。這取代了先前的 [Tailscale SSH 工作階段錄影（tsrecorder）](/features/ssh-session-recording/)：`tsrecorder` 已不再提供給新使用者，既有支援預計 2027 年 8 月結束；官方介紹 PAM 的頁面沒有提到從 `tsrecorder` 遷移的步驟。Kubernetes operator 舊有的 `Recorder` CRD 走的也是 `tsrecorder`，一併停止提供，見〈[Kubernetes API server proxy](/platforms/kubernetes-operator/api-server-proxy/)〉。
 
 ## 方案與限制
 
