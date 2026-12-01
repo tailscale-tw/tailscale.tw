@@ -118,6 +118,8 @@ sudo etherwake -i eth0 AA:BB:CC:DD:EE:FF
 
 Pi 這類小主機最適合「常開的網路角色」：接電、插有線網路、跑 subnet router，順便當 WoL 發送端。效能不夠快沒關係，穩定常在線才是這個角色的重點。
 
+Pi 也常順便控制 3D 列印機（Klipper／Mainsail／OctoPrint），那個介面能加熱、能動機器，要用 Serve 只開給 tailnet，見 [3D 列印機遠端監看](/use-cases/3d-printer/)。
+
 ## 參考資料
 
 - [Subnet Router：存取整個區網內沒裝 Tailscale 的設備](/features/subnet-router/)

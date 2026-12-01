@@ -1,0 +1,151 @@
+---
+title: 3D 列印機遠端監看：Klipper／Mainsail／OctoPrint 只開給 tailnet
+description: 把 Mainsail、Fluidd、OctoPrint 與鏡頭畫面用 Tailscale Serve 只開給 tailnet，不要公開到網際網路；說明 Moonraker 信任名單的坑、鏡頭頻寬與用 grants 限制誰能連
+sidebar:
+  order: 7
+  label: 3D 列印機遠端監看
+---
+
+在外面想看家裡的 3D 列印機進度，最安全的做法是：讓控制主機（多半是 Raspberry Pi）加入 tailnet，用 [Tailscale Serve](/features/serve/) 把 Mainsail、Fluidd 或 OctoPrint 的網頁介面發成 tailnet 內的 HTTPS，**不要用 Funnel 公開、也不要在路由器上做連接埠轉發**。鏡頭畫面通常和網頁介面走同一個連接埠，不必另外開。真正要小心的是「信任名單」：Moonraker 預設信任來自 `127.0.0.0/8` 的連線，而 Serve 轉進來的請求正好是從 localhost 來的。
+
+> 本文依 2026 年 12 月的官方文件與原始碼整理，以 Tailscale v1.104 為準；第三方版本為 Mainsail v2.19.0、Fluidd v1.38.1、OctoPrint 2.0.2、Crowsnest v5.0.12，Moonraker 依官方文件的 master 分支。**作者沒有在實機印表機上跑完整套流程**，鏡頭頻寬沒有實測數字，只給出量測方法；設定請以你自己的版本為準。
+
+## 為什麼不要把印表機介面放到網際網路
+
+Mainsail、Fluidd、OctoPrint 都不只是「看」，還能**動手**：加熱噴頭與熱床、移動軸、啟動或取消列印、上傳 G-code，Klipper 還能直接執行巨集。一個沒有妥善保護的介面被人連上，最糟的情況是在你不在家時加熱機器，風險不只是印壞一件模型。
+
+OctoPrint 官方文件講得很直接：從 1.5.0 起強制啟用存取控制，就是因為太多人「把未保護的 OctoPrint 暴露在公網」。所以不管有沒有登入頁，原則是**不上公網**。Tailscale 的做法剛好符合：沒有 tailnet 身分的人連不到，也不用自己維護憑證與防火牆規則。
+
+## 前置：讓控制主機加入 tailnet
+
+印表機本身（Klipper 控制板）不會跑 Tailscale；要裝的是跑 Klipper／Moonraker／網頁介面的那台 Linux 主機，通常是 Raspberry Pi。安裝方式見 [Linux 安裝](/platforms/linux-install/)，Pi 的機型選擇與開機自啟見 [Raspberry Pi 當 subnet router](/use-cases/subnet-router-raspberry-pi/)。這台 Pi 如果同時是 subnet router，兼當印表機的入口也沒問題，但分開比較好管理權限。
+
+```sh
+sudo tailscale up --advertise-tags=tag:printer
+```
+
+`tag:printer` 要先在 policy 的 `tagOwners` 定義，見 [Tags 與 auth key](/admin/tags-auth-keys/)。用 tag 的好處是這台主機的身分不綁在某個人的帳號上，也不會因為金鑰到期而斷線。
+
+## 用 Serve 發 HTTPS
+
+MainsailOS 與 KIAUH 安裝的環境，一般是 nginx 在 80 埠提供 Mainsail／Fluidd 網頁，再把 API 與鏡頭轉給 Moonraker（7125）與 Crowsnest。先確認哪個連接埠是網頁入口：
+
+```sh
+sudo ss -ltnp | grep -E 'nginx|haproxy|octoprint|moonraker'
+```
+
+然後把入口發給 tailnet：
+
+```sh
+tailscale serve --bg http://127.0.0.1:80
+tailscale serve status
+```
+
+之後用 `https://<主機名>.<tailnet 名>.ts.net` 就能在手機或筆電開啟。OctoPrint 的入口因安裝方式而異（OctoPi 前面有一層代理，手動安裝則直接是 OctoPrint 自己的連接埠），以 `ss` 的結果為準。Serve 的完整用法見 [Serve](/features/serve/)。
+
+## 最大的坑：Serve 進來的請求「看起來」是 localhost
+
+Serve 是在本機接下 HTTPS，再以 `127.0.0.1` 轉給後端，所以後端看到的來源位址是 `127.0.0.1`，而不是你手機的 Tailscale IP（Serve 會在 `X-Forwarded-For` 帶原始來源位址，但這些印表機軟體是否看這個標頭，要自己確認）。這在兩個地方會咬到你：
+
+### Moonraker 的 `trusted_clients`
+
+Moonraker 的 `[authorization]` 有一份信任名單，**名單內的客戶端不需登入就有完整 API 權限**，名單外的才要 JSON Web Token 或 API key（官方 Authorization 文件）。官方預設是「沒有任何信任客戶端」，但 KIAUH 產生的 `moonraker.conf` 範本長這樣：
+
+```ini
+[authorization]
+trusted_clients:
+    10.0.0.0/8
+    127.0.0.0/8
+    169.254.0.0/16
+    172.16.0.0/12
+    192.168.0.0/16
+    FC00::/7
+    FE80::/10
+    ::1/128
+```
+
+這份名單包含 `127.0.0.0/8` 與所有私有網段，所以：
+
+- **經過 Serve 的請求被當成可信，免登入**。只要能連到你的 Serve 網址的人，就等於拿到完整控制權。這在「只有你自己在 tailnet」時沒問題，但如果你把印表機分享給別人，或 tailnet 有其他成員，就要靠 grants 與下面的 `force_logins` 把關。
+- **直連 Tailscale IP（`100.x.y.z`）反而不在名單內**，會要求登入或 API key。`100.64.0.0/10` 不在上面那份名單裡。
+
+兩種都能運作，但要知道自己是哪一種。想要「連到的人還是得登入」，在 Moonraker 建好使用者之後設定：
+
+```ini
+[authorization]
+force_logins: True
+```
+
+官方說明：`force_logins` 為 True 且至少建立過一個使用者時，**需要使用者登入，並覆蓋 `trusted_clients` 的設定**。建立使用者的方式見官方 Authorization 文件。
+
+另外 `cors_domains` 沒設定時 CORS 是關閉的；用 Serve 的網址載入 Mainsail 時網頁與 API 同源，一般不需要改。若你另外用 `my.mainsail.xyz` 這類託管介面連回來，才需要確認 `cors_domains` 有包含它。
+
+### OctoPrint 的自動登入
+
+OctoPrint 預設 `accessControl.autologinLocal` 是 `false`，`localNetworks` 預設是 `127.0.0.0/8` 與 `::1/128`。如果你曾經為了方便，開了「區網自動登入」，要檢查 `localNetworks` 有沒有包含 loopback：有的話，經 Serve 進來的人會**自動以該帳號登入**。OctoPrint 官方對這個功能的警告是「不確定整個區域網路都可信，就不要開」。想透過 tailnet 使用，最簡單的做法是關掉自動登入，老實登入。
+
+## 鏡頭畫面
+
+Mainsail 生態的鏡頭由 Crowsnest 提供。它的預設設定檔（`crowsnest.conf`）有幾個和本文相關的事實：
+
+- 預設後端是 `ustreamer`，MJPG 串流，範例解析度 640x480、15 fps；解析度（`resolution`）與幀率（`max_fps`）都可調。
+- 第一台鏡頭預設串流連接埠是 8080，對應網頁上的 `/webcam/?action=stream`，由 nginx 反向代理，所以**網頁介面與鏡頭走同一個連接埠**，Serve 只要發網頁入口一個就夠。
+- 串流程式預設只綁 `127.0.0.1`；只有把 `no_proxy` 設為 `true` 才會綁 `0.0.0.0`（原始碼 `ustreamer.py`），官方也標示「只有你知道自己在做什麼才改」。**不要為了「直接看鏡頭」開 `no_proxy`**，那會把鏡頭埠直接暴露在區網。
+
+頻寬方面，作者沒有實測 MJPG 在 Tailscale 上的實際流量，不給憑空的數字。實際評估的方法是：
+
+1. 在 `crowsnest.conf` 調整 `resolution` 與 `max_fps`，在瀏覽器開發者工具的 Network 頁看串流的實際傳輸量。
+2. 用 `tailscale status` 看你手機與 Pi 之間是直連（`direct`）還是繞中繼（`relay`），中繼的延遲與頻寬都較差；怎麼判斷與改善見 [直連與 DERP](/troubleshooting/direct-vs-derp/)。台灣家用網路常是 CGNAT 或對稱型 NAT，見 [台灣 ISP 與 NAT](/troubleshooting/taiwan-isp-nat/)。
+3. 在行動網路上，想節省流量就降低解析度與幀率，只在需要時才開鏡頭畫面。
+
+## 用 grants 限制誰能連
+
+tailnet 預設全開，所以還是要用 [grants](/admin/acl-grants/) 把 443 只留給需要的人：
+
+```json
+"tagOwners": {
+  "tag:printer": ["autogroup:admin"],
+},
+"grants": [
+  // 只有管理員能連到列印機主機的 443（Serve 發出的 HTTPS）
+  {
+    "src": ["autogroup:admin"],
+    "dst": ["tag:printer"],
+    "ip": ["tcp:443"],
+  },
+],
+```
+
+- 沒有寫 `tag:printer` 出站的規則，代表這台主機**不能主動連 tailnet 裡其他裝置**，印表機主機被入侵時也碰不到你的 NAS。
+- Moonraker 的 7125、Crowsnest 的 8080 這些原始埠不要寫進 grants，tailnet 裡的人只能走 Serve 的 443。
+- 要讓家人也能看，加一條 `src` 為他們帳號或群組的規則，但請同時啟用上面的 `force_logins`，避免他們有完整控制權。
+- 記得確認 policy 沒有殘留預設的 `*` 到 `*` 全開規則。
+
+## 替代方案與不推薦的做法
+
+| 做法                                | 評價                                                               |
+| ----------------------------------- | ------------------------------------------------------------------ |
+| Tailscale Serve（本文）             | 推薦：只有 tailnet 能連，有 HTTPS，不用管路由器                    |
+| 直連 Tailscale IP（`http://100.x`） | 可用，WireGuard 本身加密；沒有 HTTPS，瀏覽器可能限制部分功能       |
+| Funnel                              | 不建議：介面會公開，且信任名單的行為見上，風險遠大於方便           |
+| 路由器連接埠轉發                    | 不建議：就是 OctoPrint 官方警告的「暴露在公網」                    |
+| 廠商雲端（如 Bambu 的雲端服務）     | 與本文無關，Bambu 等封閉機種無法在機器上裝 Tailscale，不在本文範圍 |
+
+## 常見問題
+
+- **Mainsail 和 Fluidd 可以同時用嗎？** 可以，兩者都只是連到同一個 Moonraker 的網頁前端；本文的做法對兩者相同，只要 Serve 指向提供網頁的入口。
+- **為什麼 Serve 之後免登入，直連 Tailscale IP 卻要登入？** 因為 Moonraker 依連線的來源位址判斷信任。Serve 轉進來的請求來自 `127.0.0.1`，在 KIAUH 範本的 `trusted_clients` 內；`100.x.y.z` 不在名單內。要統一行為，設定 `force_logins: True`。
+- **可以用 Funnel 讓朋友看直播畫面嗎？** 不建議，Funnel 會連整個控制介面一起公開。想讓朋友看，用 [node sharing](/admin/sharing/) 只分享那一台主機，或另外架一個只輸出鏡頭畫面的唯讀服務。
+- **鏡頭畫面卡卡的怎麼辦？** 先用 `tailscale status` 確認是否直連，再降低 `crowsnest.conf` 的 `resolution` 與 `max_fps`；若走中繼，見 [直連與 DERP](/troubleshooting/direct-vs-derp/)。
+- **印表機主機重開機後 Serve 還在嗎？** 用 `--bg` 設定的 Serve 設定會保留，重開機後 tailscaled 啟動時自動還原；前景執行的才需要重跑。
+
+## 參考資料
+
+- [Moonraker：Configuration（官方）](https://moonraker.readthedocs.io/en/latest/configuration/)
+- [Moonraker：Authorization and Authentication（官方）](https://moonraker.readthedocs.io/en/latest/external_api/authorization/)
+- [KIAUH 的 moonraker.conf 範本（GitHub）](https://github.com/dw-0/kiauh/blob/master/kiauh/components/moonraker/assets/moonraker.conf)
+- [Crowsnest 文件（Mainsail 官方）](https://docs.mainsail.xyz/crowsnest/)
+- [Crowsnest 原始碼與預設 crowsnest.conf（GitHub）](https://github.com/mainsail-crew/crowsnest)
+- [OctoPrint：Access Control（官方）](https://docs.octoprint.org/en/main/features/accesscontrol.html)
+- [OctoPrint：config.yaml 的 accessControl 區段（官方）](https://docs.octoprint.org/en/main/configuration/config_yaml.html)
+- [Tailscale Serve（官方）](https://tailscale.com/docs/features/tailscale-serve)
