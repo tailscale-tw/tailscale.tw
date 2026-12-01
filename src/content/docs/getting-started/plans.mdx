@@ -76,6 +76,7 @@ Ephemeral resource 是短期存在的 tagged resource，例如短暫的 CI/CD ru
 - **SCIM 與 advanced user roles**：Personal 有基本的 Owner、Admin、Member 角色；SCIM 使用者／群組佈建與進階角色從 Standard 起。這些是組織管理功能，個人只用幾台裝置時通常不需要。
 - **稽核和流量記錄不同**：configuration audit logs 在所有方案都有，官方文件說明預設開啟並保留最近 90 天；network flow logs 與 log streaming 則是 Premium／Enterprise 功能。
 - **Serve** 沒有在定價比較表單獨列一列，但官方 CLI 文件標示 CLI 支援所有方案，而 `serve` 是 CLI 的功能；本文將它視為 Personal 可用。實際啟用仍要符合 Serve 的 HTTPS 與存取控制前置條件。
+- **Kubernetes 多叢集**：多叢集共用服務名稱的主備容錯（active-passive）所有方案都有；依地理位置就近選路要用 regional routing／MagicRoute（Premium／Enterprise，MagicRoute 為 beta），見 [多叢集](/platforms/kubernetes-operator/multi-cluster/)。
 
 ## Personal 免費方案能做什麼
 

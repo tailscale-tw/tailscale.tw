@@ -193,6 +193,7 @@ spec:
 ## 常見問題
 
 - **ProxyGroup 和直接暴露差在哪？** 直接暴露只會有一個代理 Pod，Pod 重啟會短暫中斷；ProxyGroup 用多副本 StatefulSet 提供高可用，且能服務多個 Ingress／Service。
+- **跨叢集共用服務名稱怎麼做？** 各叢集用相同的 Ingress 名稱與各自的 ProxyGroup（`hostnamePrefix` 每叢集不同），副本就會註冊成同一個 Tailscale Service 的後端，見 [多叢集](/platforms/kubernetes-operator/multi-cluster/)。
 - **三種 type 怎麼選？** 對應 operator 的三個方向：`ingress` 把叢集服務接給 tailnet、`egress` 讓 Pod 連到 tailnet、`kube-apiserver` 把 API server 接到 tailnet。
 - **為什麼要加 services 的 autoApprover？** ProxyGroup 底層用 Tailscale Services 共用 MagicDNS 名稱，需要 `tag:k8s` 自己核准自己。
 - **ProxyClass 怎麼套到 Ingress？** `tailscale.com/proxy-class` 寫 label 或 annotation 都吃（v1.104.7 原始碼 label 優先，官方文件寫 annotation）；ProxyGroup／Connector 用 `spec.proxyClass`。
