@@ -92,7 +92,7 @@ go2rtc:
 
 ## WebRTC：經 Tailscale 看即時畫面要多一個設定
 
-Frigate 的即時畫面預設用 MSE，MSE 與 HLS 不需要額外網路設定。如果用到 WebRTC（例如雙向語音，或 MSE 失敗時 Frigate 會嘗試 WebRTC），它會在 `8555` 埠建立 TCP 或 UDP 連線，**官方文件明寫：經 Tailscale 存取時，Frigate 主機的 Tailscale IP 必須加進 WebRTC 候選位址（candidates）**，Tailscale 位址都在 `100.64.0.0/10` 內：
+Frigate 的即時畫面在有設定 go2rtc 時預設用 MSE（未設定則是 jsmpeg），MSE 與 HLS 不需要額外網路設定。如果用到 WebRTC（例如雙向語音，或 MSE 失敗時 Frigate 會嘗試 WebRTC），它會在 `8555` 埠建立 TCP 或 UDP 連線，**官方文件明寫：經 Tailscale 存取時，Frigate 主機的 Tailscale IP 必須加進 WebRTC 候選位址（candidates）**，Tailscale 位址都在 `100.64.0.0/10` 內：
 
 ```yaml
 go2rtc:
