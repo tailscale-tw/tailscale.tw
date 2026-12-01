@@ -23,6 +23,8 @@ sidebar:
 - **[Tailscale Services](/features/tailscale-services/) 主機**：同一個邏輯 Service 底下的多台後端（含 Kubernetes multi-cluster ingress）。
 - **[Exit Node](/features/exit-node/)**：改變「推薦 Exit Node（recommended exit nodes）」的評分演算法，不會覆蓋使用者手動選定的出口。
 
+其中 Tailscale Service 的後端若是 Kubernetes operator 的 ProxyGroup 副本，正是官方說的 multi-cluster ingress；ProxyGroup 的運作見〈[Kubernetes operator 的 ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)〉。
+
 ### 為什麼舊的 Regional routing 不夠穩
 
 在 MagicRoute 之前，Tailscale 提供 **Regional routing**，做法是依節點連上的 home DERP 區域分組，讓用戶端優先配對相同或最近的 DERP 區域裡的節點。

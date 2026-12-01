@@ -188,6 +188,8 @@ Service 的 `dst` 是邏輯服務，而不是某台主機——後端換機器�
 
 同一個 Service 可以有多台 host 各自廣告相同或不同的端點。只要至少一台 host 處於啟用（active）狀態，Service 就算可用；Tailscale 會依後台的 Route selection 設定把流量導到可用的後端（預設為主備容錯，Premium／Enterprise 方案可開啟 regional routing 或 [MagicRoute](/features/magicroute/) 做跨區就近選路與分流）。搬機器、上線新後端、滾動更新時，用戶端不用改任何設定。
 
+Kubernetes 上不用自己管 host：Tailscale operator 的 ProxyGroup 就是把一組代理副本註冊成 Service 的 host 來做高可用，見〈[Kubernetes operator 的 ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)〉。
+
 下線前記得先 `tailscale serve drain svc:<名稱>`，讓既有連線跑完，不要直接拔掉設定，否則正在進行的連線會被硬生生切斷。
 
 ## 與 Serve、Subnet Router 的差異

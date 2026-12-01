@@ -1,14 +1,14 @@
 ---
 title: Kubernetes operator 的 ProxyGroup 與 ProxyClass：高可用與 proxy 客製化
-description: 用 ProxyGroup 把一組代理副本做成高可用：ingress／egress／kube-apiserver 三種類型、proxy-group 註解與 Tailscale Services 的 autoApprover。
+description: ProxyGroup 做高可用、ProxyClass 客製化代理：三種類型與 autoApprover、labels／resources／metrics、static endpoints、machine name 與 ProxyGroupPolicy。
 sidebar:
   order: 3
   label: ProxyGroup 與 ProxyClass
 ---
 
-要避免代理節點單點故障、或讓多個 Ingress／Service 共用一組代理，用 `ProxyGroup`。`spec.type` 的 `ingress`、`egress`、`kube-apiserver` 三種類型對應 operator 的三個方向；底層靠 Tailscale Services 讓多個副本共用同一個 MagicDNS 名稱。
+單一 Ingress 或 Service 只會得到一個代理 Pod，Pod 重啟時連線會短暫中斷。`ProxyGroup` 把一組 StatefulSet 副本（預設 2 個）組起來，服務多個 Ingress／Service 並互為備援，底層靠 [Tailscale Services](/features/tailscale-services/) 讓副本共用同一個 MagicDNS 名稱，是官方建議的正式環境做法。`ProxyClass` 用一份設定客製化所有代理（labels、resources、tolerations、metrics、static endpoints 等），`ProxyGroupPolicy` 則限定每個 namespace 能用哪些 ProxyGroup——這篇把三者一次講完。
 
-> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。範例以 k3s 叢集為對象。
+> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。欄位與預設值以 v1.104.7 的 `k8s-operator/api.md` 與 `cmd/k8s-operator/` 核對。範例以 k3s 叢集為對象（寫作時最新穩定版 v1.37.2+k3s1，Kubernetes v1.37）。
 
 ## ProxyGroup：高可用與三種類型
 
@@ -29,6 +29,15 @@ spec:
 - **`ingress`**：把叢集內的服務暴露給 tailnet。
 - **`egress`**：讓叢集內的 Pod 連到 tailnet 上的裝置。
 - **`kube-apiserver`**：把 Kubernetes API server 接到 tailnet（可選 auth／noauth 模式）。
+
+建立一個 ProxyGroup 時，operator 會在 `tailscale` namespace 建立：每個副本一組 config／state Secret、ProxyGroup 專用的 ServiceAccount／Role／RoleBinding、副本數等於 `spec.replicas` 的 StatefulSet、放 L7 Serve 設定或 L3 DNAT 規則的 ConfigMap；設了 static endpoints 時，再為每個副本建一個 NodePort Service。
+
+幾個欄位注意事項（v1.104.7 `api.md`）：
+
+- `spec.type` 建立後**不能改**（immutable）。
+- 節點預設帶 `tag:k8s`，可用 `spec.tags` 自訂（operator 必須是那些 tag 的 owner）。
+- `hostnamePrefix` 是主機名稱前綴，每個副本會加上它在 StatefulSet 的編號（例如 `ingress-proxies-0`）。
+- `type: egress` 的副本支援 graceful failover：Pod 被終止時，進行中的連線會自動轉給其他副本；若在 ProxyClass 設了自訂的 `TS_LOCAL_ADDR_PORT` 環境變數，這項會失效（官方 HA 文件的警告）。
 
 要套用 ProxyGroup，在 Ingress 或 Service 加 `tailscale.com/proxy-group` 註解：
 
@@ -58,16 +67,146 @@ ProxyGroup 底層用 [Tailscale Services](/features/tailscale-services/) 讓多�
 }
 ```
 
-L3 與 L7 的差別同樣適用於 ProxyGroup：`type: ingress` 的 ProxyGroup 接 L7 Ingress（走 Serve、有 `*.ts.net` 憑證）時處理 HTTP/HTTPS，接 L3 Service（走 DNAT）時處理原始 TCP/UDP。官方 [HA ingress 段](https://tailscale.com/docs/kubernetes-operator/ingress#high-availability-ha-ingress)的說明也是依 L7／L3 分別配置 Serve 設定或 iptables／nftables DNAT；除此之外沒有額外的行為差異，兩者的差別就是 [Ingress 子頁](/platforms/kubernetes-operator/ingress/)描述的 L3 與 L7。
+L3 與 L7 的差別同樣適用於 ProxyGroup：`type: ingress` 的 ProxyGroup 接 L7 Ingress（走 Serve、有 `*.ts.net` 憑證）時處理 HTTP/HTTPS，接 L3 Service（走 DNAT）時處理原始 TCP/UDP。官方文件沒有說明 ProxyGroup 對 L3／L7 另有不同行為，兩者主要差異就是 [Ingress 子頁](/platforms/kubernetes-operator/ingress/)描述的 L3 與 L7。
+
+## ProxyClass：一份設定，客製化所有代理
+
+`ProxyClass` 是 cluster 層級的 CRD，用來客製化 operator 建立的代理（獨立代理或 ProxyGroup 都吃）。套用方式：
+
+- **Ingress／Service**：在 metadata 加 `tailscale.com/proxy-class`。官方文件寫 annotation、CRD 欄位註解寫 label——v1.104.7 原始碼的 `proxyClassForObject` 兩個都吃（label 優先），照官方文件寫 annotation 即可。
+- **ProxyGroup／Connector**：用 `spec.proxyClass` 欄位。
+- 都沒指定時，用**預設 ProxyClass**（Helm 值 `proxyConfig.defaultProxyClass`，對應 operator 的 `PROXY_DEFAULT_CLASS` 環境變數）；再沒有就是 operator 內建的預設設定。
+
+官方 HA 文件另註明：ProxyClass 要先存在且進入 Ready 狀態，ProxyGroup 才會套用它。常用欄位一覽（v1.104.7 `api.md`）：
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: ProxyClass
+metadata:
+  name: prod-proxies
+spec:
+  statefulSet:
+    pod:
+      labels:
+        team: eng
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: proxy
+          effect: NoSchedule
+      tailscaleContainer:
+        resources:
+          requests:
+            cpu: 100m
+            memory: 64Mi
+          limits:
+            cpu: "1"
+            memory: 256Mi
+        env:
+          - name: FOO
+            value: bar
+  metrics:
+    enable: true
+    serviceMonitor:
+      enable: true
+```
+
+- **`statefulSet.pod.labels`／`annotations`**：替代理 Pod 貼標籤。搭配 `PodDisruptionBudget` 時，用這裡的 label 當 selector，避免節點排空時所有副本一次被停掉。
+- **`statefulSet.pod.tailscaleContainer.resources`**：預設 operator **不設任何** requests／limits。
+- **`statefulSet.pod.tailscaleContainer.env`**：自訂環境變數，會**覆蓋** operator 設定的 Tailscale 變數。官方不建議動 `TS_*` 開頭的（例如 `TS_USERSPACE`），未來可能壞掉。
+- **排程**：`statefulSet.pod.topologySpreadConstraints`（跨 zone／節點分散）、`affinity`、`nodeSelector`、`tolerations`（例如把代理排到專用節點）。
+- **`metrics.enable`**：開 `<pod-ip>:9002/metrics` 與對應的 metrics Service；`serviceMonitor.enable` 順便建 Prometheus ServiceMonitor（要先開 metrics）。注意官方標示 metrics 目前**不穩定**、建議只用於除錯，且 **egress 代理不支援**。
+- **`useLetsEncryptStagingEnvironment`**：把 Ingress 憑證切到 Let's Encrypt staging 環境，測試用（見 [Ingress 子頁](/platforms/kubernetes-operator/ingress/)的憑證額度段落）。
+
+## Static endpoints：NAT 後面也能直連
+
+多數環境靠 Tailscale 的 NAT 打洞就能直連；但遇到 **hard NAT**（例如 AWS NAT Gateway）打洞會失敗，流量改走 relay，吞吐與延遲都變差。`ProxyClass` 的 `staticEndpoints` 用 NodePort Service 提供額外的直連端點：
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: ProxyClass
+metadata:
+  name: prod
+spec:
+  staticEndpoints:
+    nodePort:
+      ports:
+        - "31667-31680"
+      selector:
+        kubernetes.io/os: linux
+```
+
+- 套用到 `spec.proxyClass: prod` 的 ProxyGroup 後，operator 會為每個副本建一個 NodePort Service（名稱像 `prod-0-nodeport`），把選中節點的 ExternalIP 與 NodePort 廣告成 static endpoint。
+- `ports` 要在叢集的 NodePort 範圍內（預設 `30000-32767`），且**防火牆要放行 UDP** 到這些埠。
+- `selector` 決定用哪些節點的 ExternalIP。端點只對跟節點同網路的裝置有效；節點有公網 IP 才對所有裝置有效。
+- 官方文件註明每個 ProxyGroup 最多 2 個 static endpoints；這功能 v1.86 起提供，只適用 ProxyGroup 代理。
+
+驗證用 `tailscale ping <代理 IP>`：看到 `via 203.0.113.1:31670` 代表走 static endpoint 直連，`via DERP(...)` 代表仍走 relay。
+
+## 自訂 machine name
+
+暴露時可以指定節點回報的主機名稱：
+
+- **Service**：`tailscale.com/hostname` 註解。
+- **Ingress**：`spec.tls.hosts` 的第一個值（只取第一個）。
+
+這改的是裝置回報的 OS hostname——若 tailnet 上已有同名裝置，實際 machine name 仍會不同。名稱遵守 DNS 規則：最多 63 字元、只能字母數字與 `-`、以字母開頭與結尾。
+
+## ProxyGroupPolicy：限制 namespace 用哪個 ProxyGroup
+
+多租戶叢集（或一個叢集接多個 tailnet）時，可以用 `ProxyGroupPolicy`（v1.96 起）限定 namespace 能用的 ProxyGroup：`spec.ingress`／`spec.egress` 各是一份允許清單，清單外的名稱會被 Kubernetes API server 直接拒絕（operator 把它轉成 ValidatingAdmissionPolicy）。
+
+- namespace 裡**沒有** ProxyGroupPolicy = 全放行（allow-all）。
+- 空清單 = 該方向全拒。deny-all 就寫：
+
+  ```yaml
+  apiVersion: tailscale.com/v1alpha1
+  kind: ProxyGroupPolicy
+  metadata:
+    name: deny-all
+    namespace: example
+  spec:
+    ingress: []
+    egress: []
+  ```
+
+- 允許清單範例（只准 `team-billing` namespace 用 `billing-ingress`／`billing-egress`）：
+
+  ```yaml
+  apiVersion: tailscale.com/v1alpha1
+  kind: ProxyGroupPolicy
+  metadata:
+    name: billing
+    namespace: team-billing
+  spec:
+    ingress:
+      - billing-ingress
+    egress:
+      - billing-egress
+  ```
+
+- 同一個 namespace 有多個 ProxyGroupPolicy 時，operator 會合併成一份規則。
+- 套用 policy 前就存在的 Service／Ingress 不會立即被檢查，要到下次修改才會套用規則。
 
 ## 常見問題
 
 - **ProxyGroup 和直接暴露差在哪？** 直接暴露只會有一個代理 Pod，Pod 重啟會短暫中斷；ProxyGroup 用多副本 StatefulSet 提供高可用，且能服務多個 Ingress／Service。
 - **三種 type 怎麼選？** 對應 operator 的三個方向：`ingress` 把叢集服務接給 tailnet、`egress` 讓 Pod 連到 tailnet、`kube-apiserver` 把 API server 接到 tailnet。
 - **為什麼要加 services 的 autoApprover？** ProxyGroup 底層用 Tailscale Services 共用 MagicDNS 名稱，需要 `tag:k8s` 自己核准自己。
+- **ProxyClass 怎麼套到 Ingress？** `tailscale.com/proxy-class` 寫 label 或 annotation 都吃（v1.104.7 原始碼 label 優先，官方文件寫 annotation）；ProxyGroup／Connector 用 `spec.proxyClass`。
+- **沒指定 ProxyClass 會怎樣？** 用預設 ProxyClass（`proxyConfig.defaultProxyClass`／`PROXY_DEFAULT_CLASS`），再沒有就是內建預設。
+- **什麼時候需要 static endpoints？** hard NAT（例如 AWS NAT Gateway）讓直連一直失敗、只能走 relay 時；每個 ProxyGroup 最多 2 個。
+- **metrics 能用嗎？** 可以，但官方標示目前不穩定、建議僅除錯用，且 egress 代理不支援。
+- **怎麼防止別的 namespace 偷用我的 ProxyGroup？** 在該 namespace 放一份 ProxyGroupPolicy 允許清單；沒有 policy 的 namespace 預設是全放行。
 
 ## 參考資料
 
 - [Use ProxyGroup for high availability proxies（官方文件）](https://tailscale.com/docs/kubernetes-operator/concepts/proxygroup)
+- [Use ProxyClass for proxy customization（官方文件）](https://tailscale.com/docs/kubernetes-operator/concepts/proxyclass)
+- [High availability for the Tailscale Kubernetes Operator（官方文件）](https://tailscale.com/docs/kubernetes-operator/manage-and-configure/high-availability)
+- [Add static endpoints to a cluster（官方文件）](https://tailscale.com/docs/kubernetes-operator/manage-and-configure/configure-static-endpoints)
+- [Use custom machine names for ingress and egress proxies（官方文件）](https://tailscale.com/docs/kubernetes-operator/manage-and-configure/custom-machine-names)
+- [Control access to ProxyGroup resources（官方文件）](https://tailscale.com/docs/kubernetes-operator/manage-and-configure/proxy-group-policy)
+- [Tailscale 原始碼 `k8s-operator/api.md` 與 `cmd/k8s-operator/`（v1.104.7）](https://github.com/tailscale/tailscale/tree/v1.104.7)
 - [Tailscale Services](/features/tailscale-services/)
-- [Tailscale 原始碼 `cmd/k8s-operator/`（v1.104.7）](https://github.com/tailscale/tailscale/tree/v1.104.7/cmd/k8s-operator)
+- [Kubernetes operator Ingress](/platforms/kubernetes-operator/ingress/)
