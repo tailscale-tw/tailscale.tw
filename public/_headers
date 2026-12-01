@@ -1,0 +1,7 @@
+# Markdown 版本是給 AI 代理讀的，不是要被搜尋引擎收錄的 HTML 頁面。
+# Bing Webmaster 會把它們當成缺少 <title> 的 HTML 回報，所以標示 noindex，
+# 但仍允許抓取（robots.txt 不擋），AI 爬蟲照樣讀得到。
+/*.md
+  X-Robots-Tag: noindex
+/*.mdx
+  X-Robots-Tag: noindex
