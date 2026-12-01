@@ -117,6 +117,8 @@ sudo tailscale serve --bg 8080
 
 Serve 第一次使用時，如果 tailnet 還沒開 HTTPS，CLI 也會引導你開啟。
 
+Kubernetes operator 的 Ingress 同理：operator 自動替每個 Ingress 的 `*.ts.net` 名稱申請並續期憑證，不用你動手，見〈[Kubernetes operator Ingress](/platforms/kubernetes-operator/ingress/)〉。
+
 ### Caddy
 
 Caddy 2.5 以上遇到 `*.ts.net` 的網站時，會自動向本機的 `tailscaled` 拿憑證，不需要任何憑證設定：

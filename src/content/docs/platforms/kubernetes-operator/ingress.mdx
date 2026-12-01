@@ -1,14 +1,26 @@
 ---
 title: Kubernetes operator Ingress：把叢集服務接進 tailnet 或公開到網際網路
-description: "把叢集裡的服務接進 tailnet：tailscale.com/expose 註解與 loadBalancerClass: tailscale 兩種 L3 做法、Ingress 的 L7 做法、HTTPS 憑證與 Funnel。"
+description: "把叢集服務接進 tailnet 或公開到網際網路：L3 與 L7 兩種做法、Let's Encrypt 憑證與速率限制、Funnel 的 nodeAttrs，以及 ProxyGroup 高可用。"
 sidebar:
   order: 1
   label: Ingress
 ---
 
-要把叢集裡的服務接進 tailnet，有三種做法：在 Service 加 `tailscale.com/expose` 註解、把 Service 設成 `type: LoadBalancer` 搭配 `loadBalancerClass: tailscale`，或建立 `ingressClassName: tailscale` 的 Ingress。前兩種走 L3（原始 TCP/UDP，用 tailnet IP 連線，適合資料庫、訊息佇列），第三種走 L7（`*.ts.net` 的 MagicDNS 名稱與自動申請的 HTTPS 憑證，適合網頁與 API）；加 `tailscale.com/funnel` 註解還能公開到網際網路。這篇逐一說明三種做法與適用情境。
+要把叢集裡的服務接進 tailnet，有 **L3** 與 **L7** 兩種層次：L7 用 `ingressClassName: tailscale` 的 Ingress，得到 `*.ts.net` 的 MagicDNS 名稱與自動申請的 HTTPS 憑證，適合網頁與 API；L3 用 `tailscale.com/expose` 註解或 `loadBalancerClass: tailscale` 的 Service，走原始 TCP/UDP，適合資料庫、訊息佇列，且不需要開啟 HTTPS。兩者預設都只對 tailnet 開放；加 `tailscale.com/funnel` 註解可以公開到網際網路。官方建議正式環境改用 ProxyGroup 做高可用，這篇一併說明。
 
-> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。範例以 k3s 叢集為對象。
+> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。註解名稱、ACME 帳號行為與 Helm 值以 v1.104.7 的 `cmd/k8s-operator/` 與 `tempfork/acme/` 核對。範例以 k3s 叢集為對象（寫作時最新穩定版 v1.37.2+k3s1，Kubernetes v1.37）。
+
+## L3 還是 L7？
+
+|      | L7（Ingress）                             | L3（Service）                                             |
+| ---- | ----------------------------------------- | --------------------------------------------------------- |
+| 資源 | `Ingress` + `ingressClassName: tailscale` | `Service` + 註解，或 `loadBalancerClass: tailscale`       |
+| 底層 | [Tailscale Serve](/features/serve/)       | iptables／nftables 的 DNAT                                |
+| 位址 | `*.ts.net` 的 MagicDNS 名稱，HTTPS（443） | Tailscale IP（`100.x.y.z`）或 MagicDNS 名稱，原始 TCP/UDP |
+| 憑證 | operator 自動申請 Let's Encrypt 憑證      | 不需要 HTTPS                                              |
+| 適合 | 網頁、API 這類 HTTP/HTTPS 服務            | 資料庫、訊息佇列等非 HTTP 服務                            |
+
+L3 的兩種寫法（`tailscale.com/expose: "true"` 註解 vs `type: LoadBalancer` + `loadBalancerClass: tailscale`）對 operator 而言等價，建立的是同一種代理節點；官方文件沒有說明兩者該如何取捨，挑你順手的寫法即可。
 
 ## 暴露服務的三種方式
 
@@ -80,20 +92,146 @@ spec:
                   number: 80
 ```
 
-- `tls.hosts` 的第一個值決定 tailnet 主機名稱（取第一個標籤），上例會得到 `my-app.<你的 tailnet>.ts.net`，透過 `https://my-app.<你的 tailnet>.ts.net` 存取。
-- operator 會**自動**向 Let's Encrypt 申請 `*.ts.net` 的 TLS 憑證，你不需要建立 Secret。前提是 tailnet 要先[開啟 HTTPS](/features/https-certificates/)，否則憑證不會簽發。每個 tailnet 每週有 50 個新主機名稱的憑證額度，測試時可用 `ProxyClass` 的 `useLetsEncryptStagingEnvironment` 切到 staging 環境。
+- `tls.hosts` 的第一個值決定 tailnet 主機名稱（取第一個標籤），上例會得到 `my-app.<你的 tailnet>.ts.net`，透過 `https://my-app.<你的 tailnet>.ts.net` 存取。跑 `kubectl get ingress my-app`，`ADDRESS` 欄位會顯示完整的 MagicDNS 名稱。
+- 底層是 [Tailscale Serve](/features/serve/)：代理 Pod 內跑 `tailscaled`，operator 只產生 Serve 設定，由代理 Pod 內的 containerboot 透過 `tailscaled` 的 local API `SetServeConfig` 套用，不是執行 `tailscale serve` CLI。轉發、HTTPS 的運作和一般 Serve 相同，但一切由 operator 代管。
+- operator 會**自動**向 Let's Encrypt 申請 `*.ts.net` 的 TLS 憑證，你不需要建立 Secret。前提是 tailnet 要先[開啟 HTTPS](/features/https-certificates/)，否則憑證不會簽發。憑證的額度與限速見下方〈Let's Encrypt 憑證與速率限制〉。
 - 預設只開 443。要讓 HTTP 自動跳 HTTPS，加 `tailscale.com/http-redirect: "true"` 註解（會另開 80 埠）。
-- 想公開到網際網路（不必裝 Tailscale 就能連），加 `tailscale.com/funnel: "true"` 註解，見 [Tailscale Funnel](/features/funnel/)。注意：開 Funnel 前要在 ACL 的 `nodeAttrs` 給 `tag:k8s` 加上 `funnel` 屬性，否則不會生效。
+- 想公開到網際網路（不必裝 Tailscale 就能連），加 `tailscale.com/funnel: "true"` 註解，見下方〈用 Funnel 公開到網際網路〉與 [Tailscale Funnel](/features/funnel/)。
+
+## 用 Funnel 公開到網際網路
+
+Funnel 讓外面的人不必裝 Tailscale 就能連上叢集裡的服務。開之前要在 ACL 的 `nodeAttrs` 給代理節點的 tag 加上 `funnel` 屬性，否則不會生效：
+
+```json
+{
+  "nodeAttrs": [
+    {
+      "target": ["tag:k8s"],
+      "attr": ["funnel"]
+    }
+  ]
+}
+```
+
+注意：就算你的 policy 已把 `funnel` 屬性給 `autogroup:member`（官方預設），也要為 `tag:k8s` 加一條——**`autogroup:member` 不含 tagged 裝置**。接著在 Ingress 加註解：
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: nginx-public
+  annotations:
+    tailscale.com/funnel: "true"
+spec:
+  ingressClassName: tailscale
+  tls:
+    - hosts:
+        - nginx-public
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: nginx-service
+                port:
+                  number: 80
+```
+
+套用後 `kubectl get ingress nginx-public` 的 `ADDRESS` 欄位會出現公開網址（`nginx-public.<你的 tailnet>.ts.net`），任何人都能連。Funnel 是**對整個網際網路開放**，公開前務必確認後端服務有自己的驗證機制，並收緊 ACL；概念與安全提醒見 [Tailscale Funnel](/features/funnel/)。
+
+## Let's Encrypt 憑證與速率限制
+
+operator 自動替 Ingress 申請的憑證來自 Let's Encrypt，每個 tailnet 有免費額度：
+
+- **每週 50 個新主機名稱**（每個 tailnet）。
+- **每週 5 個重複憑證**（不同叢集申請同一個主機名稱）。
+
+撞上限不會影響既有憑證，只是新的簽發會失敗，直到額度窗口重置。測試時可用 `ProxyClass` 切到 Let's Encrypt 的 **staging 環境**，測試憑證不計入正式額度（staging 憑證不被客戶端信任，只適合測試）：
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: ProxyClass
+metadata:
+  name: letsencrypt-staging
+spec:
+  useLetsEncryptStagingEnvironment: true
+```
+
+要套用到某個 Ingress，在它的 metadata 加 `tailscale.com/proxy-class: letsencrypt-staging` label。`ProxyClass` 的完整說明見 [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)。
+
+Tailscale 從 v1.102 起對簽發行為做了一串改良（依官方 1.102 部落格，`Retry-After` 與退避邏輯在 v1.104.7 的 `tempfork/acme/acme.go` 可核對）：
+
+- 續簽失敗的重試改為**退避排程**（backoff），不再是固定間隔。
+- 伺服器有給 `Retry-After` 標頭時就照它等待，避免密集重試讓限速更糟。
+- 單次簽發的 timeout 拉長到 30 分鐘。
+- 多個網域**平行簽發**，不再一個卡一個。
+- Ingress 刪除時不再為其申請新憑證，避免浪費額度。
+
+v1.104 又加了**共用 ACME 帳號**：續簽免計額度，但只有「原簽發的 ACME 帳號」來續簽才免計。預設每個代理各自一個帳號，代理 Pod 重建就會失去免計資格。開啟共用帳號（任選其一）：
+
+- Helm 值 `operatorConfig.sharedACMEAccountKey: true`（對所有 ProxyGroup）。
+- 單一 ProxyGroup 加註解 `tailscale.com/share-acme-account: "true"`（優先於上面的 operator 設定）。
+
+開啟後 operator 會在 `tailscale` namespace 建立 `tailscale-acme-accounts` Secret 保存共用帳號金鑰。啟用不會立即重簽憑證，既有的憑證會在日常續期時陸續轉到共用帳號，慢慢享受免計。
+
+大型部署（例如一次上線幾十個 HTTPS Ingress）最容易撞上每週 50 個的額度：**分批上線**，每週的新主機名稱控制在 50 個內，確認簽發完成再上下一批。若真的需要更快，向 Let's Encrypt 申請 [rate limit adjustment](https://isrg.formstack.com/forms/rate_limit_adjustment_request)（官方文件建議在開始大量部署**前**就先申請）。
+
+## 正式環境：改用 ProxyGroup 做高可用
+
+單一 Ingress 只會得到一個代理 Pod，Pod 重啟時連線會短暫中斷。官方建議正式環境改用 [ProxyGroup](/platforms/kubernetes-operator/proxygroup-proxyclass/) 的多副本代理。做法是在 Ingress（或 Service）加 `tailscale.com/proxy-group` 註解，指向一個 `type: ingress` 的 ProxyGroup：
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: my-app
+  annotations:
+    tailscale.com/proxy-group: ingress-proxies
+spec:
+  ingressClassName: tailscale
+  tls:
+    - hosts:
+        - my-app
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: my-app
+                port:
+                  number: 80
+```
+
+HA 模式有一個重要差異：存取控制的對象不再是代理節點，而是 **Tailscale Service**（多個副本共用一個 MagicDNS 名稱與虛擬 IP，底層是 [Tailscale Services](/features/tailscale-services/)）。因此：
+
+- ACL 要加 services 的 `autoApprovers`，讓 `tag:k8s` 自己核准自己（見 [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)）。
+- grants 的 `dst` 要對準 Tailscale Service 的 `svc:` 名稱，或 `tailscale.com/tags` 註解設定的 tag——**不是** `tag:k8s` 代理節點。
+- Kubernetes 端的 RBAC 也不同：官方註明 Ingress 的 ProxyGroup Pod 需要額外權限（例如建立 Tailscale Service），細節見[官方 RBAC 文件](https://tailscale.com/docs/kubernetes-operator/reference/rbac)，裝完才發現權限不足會來回很多次。
 
 ## 常見問題
 
-- **三種方式怎麼選？** HTTP/HTTPS 服務用 Ingress（L7，有 MagicDNS 名稱與自動憑證）；資料庫、訊息佇列等非 HTTP 服務用 `tailscale.com/expose` 註解或 LoadBalancer（L3，原始 TCP/UDP）。
-- **L3 要開 HTTPS 嗎？** 不用。L3 走原始 TCP/UDP，不需要 HTTPS。
+- **L3 和 L7 怎麼選？** HTTP/HTTPS 服務用 L7（Ingress，有 MagicDNS 名稱與自動憑證）；資料庫、訊息佇列等非 HTTP 服務用 L3（原始 TCP/UDP，不需要 HTTPS）。
+- **`tailscale.com/expose` 和 `loadBalancerClass: tailscale` 差在哪？** 對 operator 而言等價，建立的是同一種代理節點。官方文件沒有說明兩者如何取捨。
 - **憑證會自動簽發嗎？** 會。operator 自動向 Let's Encrypt 申請 `*.ts.net` 憑證，前提是 tailnet 已開啟 HTTPS。
+- **Funnel 加了註解卻沒生效？** 通常是 ACL 的 `nodeAttrs` 沒給 `tag:k8s` 加 `funnel` 屬性；就算 policy 有給 `autogroup:member`，tagged 裝置也不算在內。
+- **憑證額度是多少？** 每個 tailnet 每週 50 個新主機名稱、5 個跨叢集重複憑證。撞上限不影響既有憑證，新的簽發會失敗到窗口重置。
+- **撞額度了怎麼辦？** 測試用 staging 環境（`ProxyClass` 的 `useLetsEncryptStagingEnvironment`）；大型部署分批上線；真的不夠就向 Let's Encrypt 申請調整額度。
+- **正式環境要用 ProxyGroup 嗎？** 官方建議用。HA 模式的存取控制對象是 Tailscale Service（`svc:` 名稱或 `tailscale.com/tags` 的 tag），不是代理節點的 `tag:k8s`。
 
 ## 參考資料
 
-- [Expose cluster workloads to your tailnet with Ingress（官方 KB）](https://tailscale.com/kb/1439/kubernetes-operator-cluster-ingress)
-- [Expose cluster workloads to your tailnet（官方文件）](https://tailscale.com/docs/kubernetes-operator/ingress)
+- [Expose cluster workloads to your tailnet with Ingress（官方文件）](https://tailscale.com/docs/kubernetes-operator/ingress)
+- [Expose a cluster workload to your tailnet (layer 7)（官方文件）](https://tailscale.com/docs/kubernetes-operator/ingress/expose-workload-to-tailnet-l7)
+- [Expose a cluster workload to your tailnet (layer 3)（官方文件）](https://tailscale.com/docs/kubernetes-operator/ingress/expose-workload-to-tailnet-l3)
+- [Expose a Kubernetes cluster workload to the public internet using Tailscale Funnel（官方文件）](https://tailscale.com/docs/kubernetes-operator/ingress/expose-workload-to-internet)
+- [Let's Encrypt rate limits with the Kubernetes Operator（官方文件）](https://tailscale.com/docs/kubernetes-operator/manage-and-configure/lets-encrypt-rate-limits)
+- [Permissions and RBAC for the Tailscale Kubernetes Operator（官方文件）](https://tailscale.com/docs/kubernetes-operator/reference/rbac)
+- [Tailscale Kubernetes Operator 1.102（官方部落格）](https://tailscale.com/blog/kubernetes-operator-1102)
+- [Tailscale 原始碼 `cmd/k8s-operator/` 與 `tempfork/acme/`（v1.104.7）](https://github.com/tailscale/tailscale/tree/v1.104.7)
+- [Tailscale Serve](/features/serve/)
 - [Tailscale Funnel](/features/funnel/)
 - [HTTPS 憑證](/features/https-certificates/)
