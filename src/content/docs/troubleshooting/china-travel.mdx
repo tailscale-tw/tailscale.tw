@@ -47,7 +47,7 @@ tailscale debug ts2021 --verbose
 
 - **全部成功**：控制平面可達，問題在下面兩層。
 - **取公鑰就失敗**（逾時、連線被重設、TLS 錯誤）：本機到控制平面的 HTTPS 不通。【推論】先排除本機問題：換網路（飯店 Wi-Fi 換手機熱點）、關掉其他 VPN 或代理後重測。
-- **偶爾成功偶爾失敗**：【社群】有第三方量測紀錄把 `controlplane.tailscale.com` 的 HTTPS 標為「不穩定」，不是穩定可達或穩定被擋（[GreatFire 的紀錄](https://en.greatfire.org/tailscale.com)），這只是某個時間點的快照，不可當作現況。
+- **偶爾成功偶爾失敗**：【社群】GreatFire 的 `tailscale.com` 頁面列出多個子網域，其中 `https://controlplane.tailscale.com` 被標為「不穩定」，不是穩定可達或穩定被擋（[GreatFire 的紀錄](https://en.greatfire.org/tailscale.com)），這只是某個時間點的快照，不可當作現況。
 
 登入卡住時，可以先在**能連上的網路**完成登入，再帶著已登入的裝置過去。【官方】`tailscale debug ts2021` 另有 `--ace` 參數可指定備用的連線路徑，用法與適用情境官方說明有限，本文不展開、作者也沒有驗證。
 
