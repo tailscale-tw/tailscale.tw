@@ -109,7 +109,7 @@ spec:
 
 ### 代理一直沒出現在 Machines
 
-依官方 troubleshooting 頁的檢查順序：
+下面的項目都出自官方 troubleshooting 頁的檢查清單，順序是本文依排查效率重排的（官方清單從 OAuth scopes 開始、operator log 放最後）：
 
 1. **operator log**（開 debug）有沒有授權錯誤。
 2. **OAuth client 的 scope**：`devices:core` 與 `auth_keys` 都要 write。
