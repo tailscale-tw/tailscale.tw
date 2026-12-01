@@ -58,7 +58,7 @@ ProxyGroup 底層用 [Tailscale Services](/features/tailscale-services/) 讓多�
 }
 ```
 
-L3 與 L7 的差別同樣適用於 ProxyGroup：`type: ingress` 的 ProxyGroup 接 L7 Ingress（走 Serve、有 `*.ts.net` 憑證）時處理 HTTP/HTTPS，接 L3 Service（走 DNAT）時處理原始 TCP/UDP。官方文件沒有說明 ProxyGroup 對 L3／L7 另有不同行為，兩者主要差異就是 [Ingress 子頁](/platforms/kubernetes-operator/ingress/)描述的 L3 與 L7。
+L3 與 L7 的差別同樣適用於 ProxyGroup：`type: ingress` 的 ProxyGroup 接 L7 Ingress（走 Serve、有 `*.ts.net` 憑證）時處理 HTTP/HTTPS，接 L3 Service（走 DNAT）時處理原始 TCP/UDP。官方 [HA ingress 段](https://tailscale.com/docs/kubernetes-operator/ingress#high-availability-ha-ingress)的說明也是依 L7／L3 分別配置 Serve 設定或 iptables／nftables DNAT；除此之外沒有額外的行為差異，兩者的差別就是 [Ingress 子頁](/platforms/kubernetes-operator/ingress/)描述的 L3 與 L7。
 
 ## 常見問題
 
