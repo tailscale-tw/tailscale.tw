@@ -1,0 +1,192 @@
+---
+title: n8n／Dify 自動化流程只留在 tailnet：Serve、webhook 與最小權限
+description: 自架 n8n 或 Dify 不必開公開埠：用 Tailscale Serve 只讓 tailnet 連得到編輯器，需要外部 webhook 時再用 Funnel 單獨開一個連接埠，並用 tag 與 grants 限制它能碰的 LLM 與內部 API
+sidebar:
+  order: 15
+  label: n8n／Dify 私有化
+---
+
+n8n 和 Dify 這類自動化／LLM 工作流程平台，編輯器能存取你所有的 API 金鑰、資料庫密碼與內部服務，所以**不該直接開公開埠**。最簡單的做法是：後端只聽本機，用 [Tailscale Serve](/features/serve/) 把它發成 tailnet 內的 HTTPS 網址；真的需要讓外部系統（GitHub、Stripe、LINE 之類）呼叫 webhook，再用 [Funnel](/features/funnel/) 另開一個連接埠，只公開 webhook 那一條路。
+
+> 本文依 2026 年 12 月的官方文件、原始碼與 release 整理，以 Tailscale v1.104 為準（`ipn/serve.go`、`ipn/ipnlocal/serve.go`）。第三方版本為 n8n 2.49（官方 Docker 文件）、Dify 1.20（`docker/` 目錄的 compose 與 nginx 設定）。**Funnel 只公開 webhook 路徑的做法是依原始碼推導，作者沒有在實機上跑過完整的 n8n／Dify 流程**；上線前請用「檢查清單」一節的外部測試自己驗證一次。
+
+## 為什麼不要直接開埠
+
+n8n 的編輯器、Dify 的 console 一旦被人登入，對方就能：
+
+- 讀取或使用你存在 credentials 裡的所有金鑰（LLM API key、雲端、資料庫）。
+- 建立能執行任意程式碼的 workflow（n8n 的 Code node、Dify 的 code 與 HTTP Request 節點）。
+- 透過 workflow 打到你家或公司內網的任何服務。
+
+這些平台本身有登入頁，但把登入頁放在公網上，等於每天承受掃描與暴力破解，也要自己負責即時更新。放進 tailnet 之後，沒有 tailnet 身分的人根本連不到，攻擊面小得多。想先確認機器上有哪些埠暴露在外，見 [加入 tailnet 之後關掉公開埠](/troubleshooting/close-public-ports/)。
+
+## 第一步：後端只聽 localhost，Serve 發 HTTPS
+
+### n8n
+
+官方 Docker 預設把 n8n 的 5678 埠發佈到主機所有介面。改成只綁 loopback：
+
+```yaml
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      - N8N_HOST=n8n.tailxxxxx.ts.net
+      - N8N_PROTOCOL=https
+      - N8N_PROXY_HOPS=1
+      - N8N_EDITOR_BASE_URL=https://n8n.tailxxxxx.ts.net
+      - N8N_WEBHOOK_URL=https://n8n.tailxxxxx.ts.net/
+    volumes:
+      - n8n_data:/home/node/.n8n
+volumes:
+  n8n_data:
+```
+
+然後在主機上：
+
+```sh
+tailscale serve --bg http://127.0.0.1:5678
+```
+
+幾個要點（依 n8n 官方的 reverse proxy 與環境變數文件）：
+
+- 前面有一層 reverse proxy（這裡是 Serve）時，**一定要設 `N8N_PROXY_HOPS=1`**，並讓 proxy 帶 `X-Forwarded-For`／`-Host`／`-Proto`。Serve 轉發時會帶這三個標頭。
+- `N8N_WEBHOOK_URL` 決定 n8n 在編輯器裡顯示、並登記給外部服務的 webhook 網址。官方文件註明它取代了 `WEBHOOK_URL`，後者從 n8n 2.35.0 起已棄用，仍使用會有警告。
+- `N8N_EDITOR_BASE_URL` 是編輯器的對外網址，寄給使用者的連結（例如邀請信）會用它。
+- 把 `https://n8n.tailxxxxx.ts.net` 換成你 `tailscale serve status` 顯示的網址。
+
+### Dify
+
+Dify 的官方 `docker/docker-compose.yaml` 用 nginx 容器對外：
+
+```yaml
+ports:
+  - "${EXPOSE_NGINX_PORT:-80}:${NGINX_PORT:-80}"
+  - "${EXPOSE_NGINX_SSL_PORT:-443}:${NGINX_SSL_PORT:-443}"
+```
+
+這個寫法預設綁在 `0.0.0.0`，而 `EXPOSE_NGINX_PORT` 只能改連接埠、不能改綁定位址。要綁 loopback，建議不要改官方的 compose 檔，改用 Compose 的 override 檔（需要較新的 Docker Compose；官方 `.env.example` 註明 Compose v2.35.0 以上）：
+
+```yaml
+# docker-compose.override.yaml，放在 docker/ 目錄
+services:
+  nginx:
+    ports: !override
+      - "127.0.0.1:8080:80"
+```
+
+再讓 Serve 轉到這個埠：
+
+```sh
+tailscale serve --bg http://127.0.0.1:8080
+```
+
+Dify 的網址設定在 `docker/envs/core-services/urls.defaults`（官方註解建議複製成 `urls.env` 後自訂）：`CONSOLE_API_URL`、`CONSOLE_WEB_URL`、`SERVICE_API_URL`、`APP_WEB_URL`。官方說明留空代表「同源」網址（瀏覽器用哪個網址連進來，就用哪個），所以只從 Serve 網址存取的話，通常不用改。若你有填，必須是瀏覽器連得到的網址，且不含 `/console/api`、`/api`、`/v1` 這些後綴。
+
+> 我沒有實際測 `ports: !override` 在每個 Compose 版本上的行為；套用後請用 `docker compose config` 確認 nginx 的發佈埠只剩 `127.0.0.1`。
+
+## 第二步：Webhook 要怎麼辦
+
+多數情境下**不需要公開 webhook**：
+
+- 你自己的工具（腳本、另一台伺服器、手機捷徑）都在 tailnet 內，直接呼叫 Serve 網址即可。
+- 想接 n8n 的 Schedule、IMAP、資料庫輪詢這類「n8n 主動去拿資料」的觸發器，也不需要入站連線。
+
+只有「對方是外部服務、而且它只會從公網主動打你」的情境才需要公開，例如 GitHub、Stripe、LINE Messaging API 的 webhook。這時有三種做法：
+
+| 做法                                          | 優點                                     | 缺點                                      |
+| --------------------------------------------- | ---------------------------------------- | ----------------------------------------- |
+| 全部留在 tailnet，外部系統改用「拉」的方式    | 零公開面                                 | 不是每個服務都能改                        |
+| 另開一個 Funnel 連接埠，只對應 webhook 路徑   | 編輯器仍只在 tailnet；公開面只剩 webhook | 設定較繁瑣；連接埠只能是 443／8443／10000 |
+| 在雲端放一個小型轉發服務（Cloudflare Worker） | 可做簽章驗證、限流，不暴露家裡主機       | 多一個要維護的元件，超出本文範圍          |
+
+### 用 Funnel 只公開 webhook 路徑
+
+關鍵事實（Tailscale v1.104.7 原始碼）：
+
+- Funnel 的開關是**以「主機名稱:連接埠」為單位**（`ipn/serve.go` 的 `AllowFunnel` 型別是 `map[HostPort]bool`），不能只對某個路徑開。同一個連接埠上所有掛載的路徑都會一起公開。
+- 同一個連接埠上，請求會依路徑前綴找對應的處理器；找不到處理器就不會有回應內容（`ipn/ipnlocal/serve.go` 的 `getServeHandler`）。所以**一個連接埠只掛 webhook 路徑，其他路徑就打不到**。
+- 轉發時 Serve 會把掛載路徑從 URL 前面去掉，再接上目標網址的路徑（原始碼裡有 `StripPrefix`，對應 issue #6571）。所以掛載路徑和目標路徑要一起寫，才會抵銷。
+
+因此做法是：443 埠維持 Serve（tailnet 專用，掛整個 n8n），另用 8443 埠做 Funnel，只掛 n8n 的 production webhook 路徑 `/webhook`：
+
+```sh
+# 編輯器：tailnet 內，443 埠，整個 n8n
+tailscale serve --bg http://127.0.0.1:5678
+
+# Webhook：公開，8443 埠，只掛 /webhook
+tailscale funnel --bg --https=8443 --set-path=/webhook http://127.0.0.1:5678/webhook
+```
+
+這樣 `https://n8n.tailxxxxx.ts.net:8443/webhook/<id>` 能從公網打進 n8n，`https://…:8443/` 其他路徑（包含編輯器、`/webhook-test`、`/rest`）都找不到處理器。n8n 的測試用網址 `/webhook-test/…` 只在你按下「Listen for test event」時才有作用，也沒有被公開。
+
+注意事項：
+
+- 要使用 Funnel，tailnet policy 要先替這台裝置開 `funnel` 節點屬性，見 [Funnel](/features/funnel/) 與 [用 Funnel 接 webhook](/use-cases/webhook-dev/)。
+- 這時 `N8N_WEBHOOK_URL` 要改成對外那個含 `:8443` 的網址，n8n 才會在編輯器裡顯示正確、能被外部呼叫的 webhook 網址。
+- **webhook 本身沒有 tailnet 身分保護**，任何知道網址的人都能打。n8n 的 Webhook 節點內建 Header Auth、Basic Auth 等驗證，外部服務有簽章（例如 GitHub 的 `X-Hub-Signature-256`）就在 workflow 開頭驗證，不要只靠網址難猜。
+- 先在外部（手機行動網路，不要連 Wi-Fi 或 tailnet）測試：`/webhook/...` 能通，`/` 與 `/rest/login` 要失敗。
+
+### Dify 的 webhook
+
+Dify 的 Webhook Trigger 節點讓外部系統呼叫工作流程；官方 nginx 設定把 `/triggers` 路徑轉給 API。公開時一樣是另開 Funnel 連接埠、只掛 `/triggers`，並把 `docker/.env` 裡的 `TRIGGER_URL`（預設 `http://localhost`）設成外部系統看得到的網址。Dify 的 Webhook 網址格式我只確認了 nginx 的 `/triggers` 轉發規則，完整路徑與驗證選項請以 [官方 Webhook Trigger 文件](https://docs.dify.ai/en/use-dify/nodes/trigger/webhook-trigger) 為準，並同樣從外部實測。
+
+## 第三步：用 tag 與 grants 限制它能碰的東西
+
+n8n／Dify 的價值就是「能呼叫很多東西」，所以它自己就是最需要最小權限的節點。把它想成一個 [agent](/ai/)：先給它 tag 身分，再用 grants 只放行它真正會用到的後端。
+
+```json
+"tagOwners": {
+  "tag:automation": ["autogroup:admin"],
+  "tag:llm":        ["autogroup:admin"],
+  "tag:internal-api": ["autogroup:admin"],
+},
+"grants": [
+  // 你（管理員）連到自動化主機的 HTTPS（Serve 的 443）
+  {
+    "src": ["autogroup:admin"],
+    "dst": ["tag:automation"],
+    "ip": ["tcp:443"],
+  },
+  // 自動化主機只能連 LLM 後端與某個內部 API 的 HTTPS
+  {
+    "src": ["tag:automation"],
+    "dst": ["tag:llm", "tag:internal-api"],
+    "ip": ["tcp:443"],
+  },
+],
+```
+
+- 把 n8n／Dify 主機打上 `tag:automation`（做法見 [Tags 與 auth key](/admin/tags-auth-keys/)），身分不綁在某個人的帳號上。
+- 它能連的後端只有 `tag:llm`（例如[家裡的 Ollama／Open WebUI](/ai/local-llm-remote/)）與 `tag:internal-api` 的 443 埠。其他裝置、其他連接埠，它連不到。
+- Funnel 是從公網進來，不受 grants 管；grants 管的是 tailnet 內部連線。所以 webhook 那條路要靠上面「只掛 `/webhook`」與 workflow 內的驗證來守。
+- 記得確認 policy 裡沒有預設的 `*` 到 `*` 全開規則，否則上面的限制形同虛設。規則寫法與 `tests` 驗證見 [ACL / Grants 入門](/admin/acl-grants/)。
+- 如果 workflow 要呼叫 MCP server，也一樣用 tag 限制，見 [把 MCP server 放在 tailnet](/ai/mcp-over-tailscale/)。
+
+## 檢查清單
+
+1. `docker ps` 看到 n8n／Dify 的發佈埠都是 `127.0.0.1:…`，而不是 `0.0.0.0:…`。
+2. 手機關閉 Wi-Fi、不連 tailnet，打開 `https://<你的主機>.tailxxxxx.ts.net/`，應該連不上或逾時（Serve 只服務 tailnet）。
+3. 連上 tailnet 的裝置能正常開啟編輯器並登入。
+4. 若有開 Funnel：外部能打到 webhook 路徑，其他路徑都不行；`tailscale funnel status` 只列出你要公開的連接埠與路徑。
+5. 從別台 tailnet 裝置（沒有被 grants 放行的）連主機的 5678／8080 原始埠，應該失敗。
+
+## 常見問題
+
+- **n8n 一定要用 Funnel 才能收 webhook 嗎？** 不一定。只有外部服務必須從公網主動打進來才需要；你自己的程式或 tailnet 內的裝置，直接打 Serve 網址就行，不必公開。
+- **可以只對 `/webhook` 路徑開 Funnel 嗎？** Funnel 是以「主機名稱:連接埠」為單位開關，不能只開某個路徑。做法是用獨立連接埠（例如 8443）只掛 webhook 路徑，其他路徑在該埠上就沒有處理器。
+- **為什麼要設 `N8N_PROXY_HOPS=1`？** 因為 n8n 前面有 Serve 這層 reverse proxy，要告訴 n8n 信任一層代理帶來的 `X-Forwarded-*` 標頭，才能得到正確的來源與協定；這是 n8n 官方 reverse proxy 文件的要求。
+- **Dify 改完網址設定之後，還要重建容器嗎？** 要重新啟動套用新環境變數的服務（`docker compose up -d`）。細節以 Dify 官方文件為準。
+- **能用 Serve 的身分標頭取代 n8n／Dify 的登入嗎？** 不建議。作者沒有查到 n8n 或 Dify 官方有「信任 Tailscale 標頭」的單一登入模式，後端若自己去信任標頭，就必須確保只聽 localhost。觀念見 [Serve 的身分標頭](/features/serve-identity-headers/)。
+
+## 參考資料
+
+- [n8n：Configure webhook URLs with reverse proxy（官方）](https://docs.n8n.io/hosting/configuration/configuration-examples/webhook-url/)
+- [n8n：Environment variables（官方）](https://docs.n8n.io/hosting/configuration/environment-variables/)
+- [Dify：docker 目錄（GitHub）](https://github.com/langgenius/dify/tree/main/docker)
+- [Dify：Webhook Trigger（官方）](https://docs.dify.ai/en/use-dify/nodes/trigger/webhook-trigger)
+- [Tailscale Serve（官方）](https://tailscale.com/docs/features/tailscale-serve)
+- [Tailscale Funnel（官方）](https://tailscale.com/docs/features/tailscale-funnel)
+- [Tailscale 原始碼：`ipn/serve.go`](https://github.com/tailscale/tailscale/blob/v1.104.7/ipn/serve.go)

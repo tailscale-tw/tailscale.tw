@@ -131,6 +131,8 @@ grants 管的是 tailnet 內部連線，不影響這台主機自己連出去（�
 
 三樣東西的結論一樣：**讓後端只聽 loopback，用 Tailscale Serve 把 HTTPS 轉發進 tailnet**。Ollama 和 LM Studio 預設就是 loopback，別去動它；Open WebUI 則要主動把埠綁回 loopback（`-p 127.0.0.1:8080:8080` 或 sidecar 不發布埠）。真要直接聽網路介面時，綁 Tailscale IP 而不是 `0.0.0.0`，並確保驗證與 grants 都到位。175,000 台暴露的 Ollama 已經證明，一個「綁 `0.0.0.0` 比較方便」的決定，會變成別人的免費算力。
 
+想把這些後端接到 n8n 或 Dify 的工作流程，又不想開公開埠，見 [n8n／Dify 自動化流程只留在 tailnet](/ai/n8n-dify-private/)。
+
 ## 參考資料
 
 - [Silent Brothers: Ollama Hosts Form Anonymous AI Network Beyond Platform Guardrails（SentinelOne，175,000 台暴露 Ollama 的原始報告）](https://www.sentinelone.com/labs/silent-brothers-ollama-hosts-form-anonymous-ai-network-beyond-platform-guardrails)
