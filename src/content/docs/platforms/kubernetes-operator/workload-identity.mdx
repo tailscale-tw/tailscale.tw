@@ -43,6 +43,8 @@ helm upgrade --install tailscale-operator tailscale/tailscale-operator \
   --wait
 ```
 
+從 OAuth 遷移時，記得把舊的 `--set-string oauth.clientSecret` 一併拿掉：v1.104.7 的 `values.yaml` 註明 `oauth.clientSecret` 優先於 `oauth.audience`，沒清掉的話 chart 會繼續用 client secret，WIF 靜靜不生效。
+
 chart 偵測到 `oauth.audience` 就會改用 projected SA token volume（掛在 `/var/run/secrets/tailscale/serviceaccount`），`CLIENT_ID` 改由環境變數提供，不再有 client secret 檔案。
 
 **Static manifest**：刪掉 `operator-oauth` Secret 定義；Deployment 加上 `CLIENT_ID` 環境變數與 projected volume：
