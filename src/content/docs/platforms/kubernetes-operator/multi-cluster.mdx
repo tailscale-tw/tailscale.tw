@@ -105,7 +105,7 @@ egress 的欄位說明、`acceptRoutes` 與 HA 見 [Egress 子頁](/platforms/ku
 官方有 [ArgoCD 多叢集 solution 頁](https://tailscale.com/docs/solutions/manage-multi-cluster-kubernetes-deployments-argocd)，用 operator 把多叢集的 GitOps 通道整個收進 tailnet。流程：
 
 1. **每個叢集**裝 operator 並開 API server proxy，`operatorConfig.hostname` 每叢集唯一（例如 `cluster1-k8s-operator`），`apiServerProxyConfig.mode=true`（細節見 [API server proxy](/platforms/kubernetes-operator/api-server-proxy/)）。
-2. grants 讓 ArgoCD 叢集（`tag:k8s`）能用各叢集的 proxy：`tailscale.com/cap/kubernetes` 的 `impersonate.groups: ["system:masters"]`。官方範例直接給 `system:masters`（完整管理權限），生產環境請按需收斂（impersonation 與最小權限的寫法見 [API server proxy](/platforms/kubernetes-operator/api-server-proxy/)）。
+2. grants 讓 ArgoCD 叢集（`tag:k8s`）能用各叢集的 proxy：`tailscale.com/cap/kubernetes` 的 `impersonate.groups: ["system:masters"]`。官方範例直接給 `system:masters`（完整管理權限），官方範例的 `src` 其實有兩個：`tag:k8s`（ArgoCD 叢集）和 `autogroup:admin`（Tailscale Admin 使用者也能直連各叢集的 proxy），照抄就等於一併放行 admin 以 `system:masters` 身分連 API server。生產環境請按需收斂 `src` 與權限（impersonation 與最小權限的寫法見 [API server proxy](/platforms/kubernetes-operator/api-server-proxy/)）。
 3. **控制叢集**（跑 ArgoCD 的那個）建 [DNSConfig](/platforms/kubernetes-operator/egress/) 讓 Pod 能解析各叢集的 `.ts.net` 名稱：建資源、把 CoreDNS 的 `ts.net` stub domain 指到 nameserver 的 IP。注意官方 ArgoCD 頁的範例寫 `-o jsonpath='{.status.nameserverStatus.ip}'`，與 v1.104.7 原始碼不符——`api.md` 的 `DNSConfigStatus` 欄位是 `nameserver`，實際要用 `{.status.nameserver.ip}`（以原始碼為準）。
 4. 建 egress Service 指向各遠端叢集的 operator hostname（`tailscale.com/tailnet-fqdn: cluster1-k8s-operator.<tailnet>.ts.net`，443）。
 5. 本機 `tailscale configure kubeconfig <各叢集 hostname>` 產生 kubeconfig，再 `argocd cluster add <hostname> --grpc-web` 把遠端叢集註冊進 ArgoCD。
