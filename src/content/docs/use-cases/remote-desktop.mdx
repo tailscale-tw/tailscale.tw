@@ -129,6 +129,8 @@ RDP 和 VNC 是網路上被掃描、爆破最兇的目標之一。把 3389 或 5
 2. 請對方（他 tailnet 的管理員）把電腦**分享**給你，你接受後，那台電腦就會出現在你自己的 tailnet 裡。
 3. 你在自己裝置上，用它的 Tailscale IP 或 MagicDNS 名稱連 RustDesk 的 21118 埠。
 
+完整的家人支援流程（邀請加入 vs 分享、金鑰到期、最小權限 grants）見〈[幫家人長輩做遠端技術支援](/use-cases/family-tech-support/)〉。
+
 裝置分享只分享**那一台機器**，你連不到他 tailnet 的其他裝置，是最小暴露的做法。分享的操作、對方能與不能做的事、以及 ACL 怎麼配合，見〈[分享裝置給 tailnet 以外的人](/admin/sharing/)〉。
 
 ## 最小權限的 grants

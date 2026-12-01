@@ -1,0 +1,109 @@
+---
+title: 幫家人長輩做遠端技術支援：邀請加入還是分享裝置
+description: 用 Tailscale 幫家人遠端修電腦：邀請加入 tailnet 與裝置分享的取捨、讓長輩少做步驟的安裝流程、金鑰到期的坑，以及各平台與手機的限制
+sidebar:
+  order: 7.7
+  label: 家人遠端技術支援
+---
+
+Tailscale 只負責把你的電腦和家人的電腦接在同一張私有網路上，真正「看到並操作對方螢幕」要靠遠端桌面軟體（RustDesk、Windows 內建 RDP、macOS 螢幕共享等）或 SSH。實務上最省事的做法是**邀請家人加入你的 tailnet**，家人只要安裝並登入一次，之後你就能隨時連過去；只想暫時處理一台機器、或對方已經有自己的 tailnet，則改用**裝置分享**。**手機（iOS、Android）無法用這種方式被遠端控制螢幕**，這是最大的限制。
+
+> 本文依 2026 年 12 月的 Tailscale 官方文件與站內既有文章整理，以 Tailscale v1.104 為準。**作者沒有實際替家人跑過完整流程**，各平台的遠端桌面細節沿用站內〈[遠端桌面](/use-cases/remote-desktop/)〉的內容，手機端的遠端協助功能沒有驗證。
+
+## 先決定：邀請加入，還是分享裝置
+
+| 做法                         | 家人要做的事                                      | 你能連到什麼           | 代價                                               |
+| ---------------------------- | ------------------------------------------------- | ---------------------- | -------------------------------------------------- |
+| **邀請加入你的 tailnet**     | 安裝 Tailscale、用自己的帳號登入、接受邀請        | 家人所有已登入的裝置   | 算一位使用者（Personal 方案上限 6 位）；要管好 ACL |
+| **裝置分享（node sharing）** | 要有自己的 tailnet，並由 Admin 把那台電腦分享給你 | **只有被分享的那一台** | 家人要會用 Admin console，對長輩幾乎不可行         |
+
+兩種做法的詳細差別見〈[分享裝置給 tailnet 以外的人](/admin/sharing/)〉。對長輩而言，**邀請加入**才做得起來：他不需要懂 tailnet 是什麼，也不用碰 Admin console，所有管理都在你這邊。裝置分享適合對方本來就是 Tailscale 使用者的朋友或同事。
+
+邀請流程：Admin console 的 [Users](https://console.tailscale.com/admin/users) 頁面 → **Invite external users**，把邀請連結傳給家人；未使用的邀請 30 天後失效，連結要當密碼看待。
+
+## 讓長輩只做最少的步驟
+
+長輩最容易卡在「登入」。登入交給 Google、Microsoft、Apple 等身分提供者處理（見 [註冊帳號並安裝第一台裝置](/getting-started/first-device/)），所以：
+
+1. **先確認對方記得某個身分提供者的帳號密碼**（例如手機常用的 Google 帳號）。這一步最常出問題，建議視訊時一起做。
+2. 你在電話或視訊中帶他：下載安裝 Tailscale → 開啟 → 按登入 → 選你們約好的身分提供者 → 同意接受邀請。
+3. 完成後你在 Admin console 的 Machines 頁面確認那台裝置出現。
+4. **當場測試**：馬上從你的電腦連一次（`tailscale ping <裝置名稱>` 或開遠端桌面），不要等出事才發現連不上。
+
+如果你本人可以到現場，最穩的做法是在你拜訪時順便把所有事情設好：安裝、登入、遠端桌面軟體、無人值守設定，一次完成。
+
+## 避開三個常見的坑
+
+### 1. 金鑰到期後就連不上了
+
+每台裝置的 node key 預設 **180 天**到期，到期後會斷線，直到重新登入。長輩多半不知道怎麼重新登入，你就會在某天突然發現連不上。解法：到 Admin console 的 Machines 頁面，對家人的裝置選 **Disable Key Expiry**，詳見〈[裝置核准、金鑰到期與 Tailnet Lock](/admin/device-security/)〉。代價是裝置若遺失，你要記得到後台移除。
+
+### 2. Windows 登出後就斷線
+
+Windows 版 Tailscale 預設跑在使用者登入工作階段，登出或重開機後沒人登入就會斷線。家人電腦如果常重開、或你需要在他們沒登入時也能連，要開啟無人值守模式，見〈[Windows 無人值守模式](/platforms/windows-unattended/)〉。
+
+### 3. 預設的 ACL 是全開的
+
+新 tailnet 的預設規則是所有裝置互通。一旦家人加入，**他的電腦也能連到你的電腦和 NAS**。長輩的電腦若中毒，風險會直接帶進你的 tailnet。請加入下面的 grants，並拿掉預設的 `*` 到 `*`。
+
+## 最小權限的 grants
+
+原則：**你連得到家人，家人連不到你的任何東西**。
+
+```json
+"groups": {
+  "group:family": ["mom@example.com", "dad@example.com"],
+},
+"grants": [
+  // 只有管理員能連到家人的裝置，且只開遠端支援會用到的埠
+  {
+    "src": ["autogroup:admin"],
+    "dst": ["group:family"],
+    "ip": ["tcp:21118", "tcp:3389", "tcp:5900", "tcp:22"],
+  },
+],
+```
+
+- `group:family` 是你定義的家人群組，成員要寫完整的登入帳號。
+- 埠只留你實際使用的協定：RustDesk 是 `21118`、RDP 是 `3389`、macOS 螢幕共享（VNC）是 `5900`、SSH 是 `22`。用不到的拿掉。
+- 這裡**沒有**家人到你的規則，所以家人的裝置無法主動連到你的電腦。
+- 如果要用 Tailscale SSH（而不是一般 OpenSSH）連家人的 Linux 電腦，除了這裡的 `tcp:22`，還要在 policy 的 `ssh` 區段另加規則；預設的 `ssh` 規則只允許連自己的裝置，且 `ssh` 的 `dst` 要寫使用者帳號或 tag，不能寫 `group:`，見 [Tailscale SSH](/features/tailscale-ssh/)。
+- 規則寫法、拿掉預設全開規則與用 `tests` 驗證，見〈[ACL 與 Grants 入門](/admin/acl-grants/)〉。
+
+如果家人也想用你的 NAS（例如看照片），另外加一條 `src` 為 `group:family`、`dst` 為那台 NAS 且只開需要的埠的規則，不要放寬到整個 tailnet。
+
+## 各平台能做到什麼
+
+| 家人的裝置                | 怎麼遠端支援                                               | 限制                                                             |
+| ------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------- |
+| **Windows（Pro 以上）**   | 內建遠端桌面（RDP，3389）或 RustDesk                       | Windows 家用版**不能**當 RDP 主機，改用 RustDesk                 |
+| **Windows（家用版）**     | RustDesk 直連 IP（21118）                                  | 要在對方電腦上安裝並設定 RustDesk                                |
+| **macOS**                 | 內建「螢幕共享」（VNC，5900）或 RustDesk                   | 要在對方電腦上先開啟螢幕共享                                     |
+| **Linux**                 | SSH，或 GNOME 遠端桌面、RustDesk                           | Tailscale SSH 只有 Linux 與 macOS 開源 `tailscaled` 版能當伺服器 |
+| **iPhone／iPad／Android** | Tailscale 能讓手機上線，但**沒有可直接遠端控制螢幕的做法** | 要靠視訊或各平台廠商自己的協助功能；作者沒有驗證，本文不涵蓋     |
+
+Windows 的 RDP、RustDesk、macOS 螢幕共享的設定細節與防火牆規則見〈[遠端桌面](/use-cases/remote-desktop/)〉；只想改設定、看記錄、處理檔案，Linux 上用〈[Tailscale SSH](/features/tailscale-ssh/)〉最簡單，不需要管理 SSH 金鑰。要在對方電腦關機時喚醒，見〈[Wake-on-LAN](/use-cases/wake-on-lan/)〉。
+
+## 隱私與信任：說清楚你能看到什麼
+
+你能連到家人的電腦，就**能看到螢幕上的一切**。有幾件事建議做：
+
+- **事先講好**什麼情況下你會連過去，連的時候最好先通知對方。
+- 遠端桌面軟體盡量選對方看得到「有人正在連線」提示的模式；各軟體的行為不同，作者沒有逐一驗證。
+- 遠端桌面的密碼與家人的帳號密碼不要重複使用，也不要記在別人看得到的地方。
+- 如果關係或情況改變（搬家、分手、不再需要支援），到 Admin console 移除對方的裝置與使用者。
+
+## 常見問題
+
+- **家人沒有電腦，只有手機，能幫忙嗎？** Tailscale 沒辦法遠端控制手機螢幕。可以用視訊通話一步步帶他操作；各手機廠商與第三方 App 可能有遠端協助功能，作者沒有驗證。
+- **邀請家人會算進我的使用者數嗎？** 會，邀請加入 tailnet 的使用者算你的使用者；Personal 方案上限 6 位使用者，見 [方案與限制比較](/getting-started/plans/)。被**分享裝置**的人則不計入。
+- **家人的電腦可以連到我的 NAS 嗎？** 用上面的 grants 預設不行。要開放就針對那台 NAS 與需要的埠另寫一條規則。
+- **為什麼突然連不上家人的電腦？** 最常見是電腦關機、Windows 登出後斷線、或 node key 到期。先在 Admin console 看那台裝置是否在線，再依上面三個坑排查。
+- **一定要用 Tailscale 嗎？不能直接用遠端協助軟體？** 當然可以。Tailscale 的好處是不必對外開埠、不依賴第三方中繼，且連線只限你的 tailnet；代價是前期要先裝好。
+
+## 參考資料
+
+- [Share your devices to other users（Tailscale 官方）](https://tailscale.com/docs/features/sharing)
+- [Invite any user to your tailnet（Tailscale 官方）](https://tailscale.com/docs/features/sharing/how-to/invite-any-user)
+- [Key expiry（Tailscale 官方）](https://tailscale.com/docs/features/access-control/key-expiry)
+- [Run Tailscale unattended（Tailscale 官方）](https://tailscale.com/docs/how-to/run-unattended)
