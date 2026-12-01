@@ -47,6 +47,7 @@ Peer Relay 要讓**雙方都連得到**，所以最好放在有公開 IP、UDP �
 - **雲端 VPS**：最省事。要讓台灣的裝置延遲低，選台灣或鄰近的區域，例如 Google Cloud 的 `asia-east1`（台灣）。
 - **家裡或辦公室有固定 IP 的主機**：在路由器上把 relay 的 UDP 埠轉送到這台，再搭配下面的 static endpoint。
 - **雲端裡的機器自己當 Peer Relay**：機器只開一個 UDP 埠給 Peer Relay，其他入站全部關掉，見後面的「用自己當 Peer Relay」。
+- **Kubernetes 叢集**：叢集在 VPC／NAT 後面時，用 Tailscale operator 的 `PeerRelay` CRD 讓 operator 在叢集內部署與維護 relay（含公開位址），見 [叢集內的 Peer Relay](/platforms/kubernetes-operator/peer-relay/)。
 
 放在誰附近也有關係。例如要從台灣存取一台在美國雲端、只能走 DERP 的伺服器，Peer Relay 放在同一個雲端區域，比繞到其他地方的 DERP 快得多；官方也建議依地理區域配置 Peer Relay。
 

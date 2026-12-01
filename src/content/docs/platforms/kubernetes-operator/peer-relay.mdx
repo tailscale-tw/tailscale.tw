@@ -1,0 +1,104 @@
+---
+title: 叢集內的 Peer Relay：Kubernetes operator 1.102 的 PeerRelay CRD
+description: 用 PeerRelay CRD 在叢集內部署 Peer Relay：欄位（replicas、tags、service、staticEndpoints、aws）與 LoadBalancer 公開位址，以及和手動部署的差別。
+sidebar:
+  order: 3.5
+  label: Peer Relay
+---
+
+叢集在 VPC 或 NAT 後面、跟其他裝置直連打不通時，流量只能繞官方 DERP——頻寬有限、延遲較高。Tailscale v1.102 起 operator 多了 `PeerRelay` CRD：在叢集內部署與維護自己的 Peer Relay 節點，其他裝置直連失敗時改由它轉送。每個副本前面有 LoadBalancer Service 提供穩定的公開 UDP 位址，operator 會自動把位址寫成 static endpoint 廣告出去，不必自己登進機器下指令。這篇講 PeerRelay 的欄位（以 v1.104.7 原始碼為準）、公開位址的幾種來源，以及跟手動跑 peer relay 的差別。
+
+> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。PeerRelay 的欄位以 v1.104.7 的 `k8s-operator/api.md` 與 `k8s-operator/apis/v1alpha1/types_peerrelay.go` 為準；官方 install 頁的 CRD 清單還沒列入 PeerRelay，但已有專頁 [Host peer relays in Kubernetes](https://tailscale.com/docs/kubernetes-operator/peer-relay)，功能背景參考官方 [1.102 部落格](https://tailscale.com/blog/kubernetes-operator-1102)。範例以 k3s 叢集為對象（寫作時最新穩定版 v1.37.2+k3s1，Kubernetes v1.37）。
+
+## Peer Relay 複習
+
+兩台裝置直連失敗時，Tailscale 的順序是：先試可用的 **Peer Relay**（tailnet 裡你指定的裝置），都沒有才退回官方 DERP。Peer Relay 在台灣的價值、需求與 grants 寫法見站內的 [Peer Relay](/features/peer-relay/)；簡而言之，它需要一台雙方都連得到、UDP 埠開放的機器，並用 `tailscale.com/cap/relay` grant 指定誰能用。
+
+叢集的典型痛點是官方 1.102 部落格點名的多叢集 VPC：叢集之間有防火牆、打洞打不通，以前得在叢集外自己維護一台 Peer Relay 裝置。`PeerRelay` CRD 讓 operator 直接在叢集內部署與維護它。
+
+## 基本用法
+
+最簡單的寫法（operator 要 v1.102 以上）：
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: PeerRelay
+metadata:
+  name: my-relay
+spec:
+  replicas: 1
+```
+
+跟手動跑 peer relay 一樣，**要先有 grant**，其他裝置才用得到：
+
+```json
+{
+  "grants": [
+    {
+      "src": ["tag:private-workloads"],
+      "dst": ["tag:k8s"],
+      "app": {
+        "tailscale.com/cap/relay": []
+      }
+    }
+  ]
+}
+```
+
+`dst` 對準 relay 節點的 tag（預設 `tag:k8s`，可用 `spec.tags` 自訂；自訂時 operator 要是該 tag 的 owner）。等它就緒：
+
+```bash
+kubectl wait --for=condition=PeerRelayReady=true peerrelay my-relay
+kubectl get peerrelay my-relay
+```
+
+`kubectl get peerrelay` 的輸出欄位（v1.104.7 CRD 定義）是 `Age`、`Status`（`PeerRelayReady` condition 的 reason）與 `Endpoints`（各副本公開位址）。有 grant 的裝置會自動發現 relay，直連失敗時改用。
+
+## 欄位一覽（v1.104.7）
+
+- **`replicas`**（預設 1）：副本數。每個副本都以自己的節點身分加入 tailnet、有自己的公開位址，一台掛了其他台接手。注意每個副本都有自己的 LoadBalancer Service——在雲端上是各自獨立計費的負載平衡器（AWS 上是各自的 EIP），官方提醒副本數按需求開，別開滿。
+- **`tags`**（預設 `tag:k8s`）／**`hostnamePrefix`**（副本編號會加在後面）／**`proxyClass`**（套用 ProxyClass 客製化）／**`tailnet`**（加入指定 tailnet，建立後不能改）——語意與其他 CRD 相同，見 [群組首頁](/platforms/kubernetes-operator/)與 [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)。
+- **`service.port`**（預設 `41641`，1.104 起可改）：relay 監聽的 UDP 埠，LoadBalancer Service 對外用**同一個埠**——relay 廣告的是 `address:port`，負載平衡器不能改寫埠。改既有 PeerRelay 的埠會在 LB 更新期間短暫中斷。
+- **`service.annotations`**：替 LB Service 加的註解，套到所有副本。雲端之外的 LB controller（例如 MetalLB 指定 address pool）用它提供公開位址。
+- **`staticEndpoints`**（1.104 起）：一組 `address:port`（IPv6 加方括號），寫 NAT 或防火牆外側的位址，見下方〈公開位址怎麼來〉。
+- **`aws.elasticIPs`**：只對 EKS + AWS Load Balancer Controller 有意義。每個副本一組 `allocationID`＋`subnetID`，把副本釘在指定的 Elastic IP 上；必須同時用 ProxyClass 的 `nodeSelector` 把 Pod 釘在同一個 AZ（`topology.kubernetes.io/zone`），否則 Pod 被排到別的 AZ 就收不到流量。官方警告這會放棄多副本本來有的跨 AZ 冗餘，不需要固定位址就不要設。
+
+## 公開位址怎麼來
+
+Peer Relay 一定要有「雙方都連得到」的公開位址，`PeerRelay` 有三種來源：
+
+1. **LoadBalancer 自動取得（預設）**：operator 為每個副本建 `type: LoadBalancer` 的 Service，讀雲端配給的公開位址，**自動寫進該副本的 static endpoint** 廣告出去——不用自己 `tailscale set`、也不用先知道 IP。AWS 的 NLB 只給 DNS 名稱，operator 會解析後把得到的位址廣告出去；GCP、Azure、AWS 都是開箱即用。
+2. **`spec.staticEndpoints` 自己寫**：位址在 NAT／防火牆後面（LB 回報的位址別人連不到）、或叢集根本沒有 LB controller 時，直接把外面連得到的 `address:port` 列出來。這些位址會加進**每個副本**的 `status.endpoints` 一起廣告；若某個位址剛好是 LB 也提供的，以這裡的埠為準。只有 static endpoints、沒有 LB 位址的副本一樣會進入 Ready。
+3. **AWS Elastic IP**：`spec.aws.elasticIPs` 把每個副本釘到指定的 EIP（見上方欄位說明）。
+
+對照組：K6 介紹的 [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/) static endpoints（NodePort）是給 ProxyGroup 代理用的另一套機制；PeerRelay 用的是自己的 `spec.staticEndpoints` 欄位，兩者解決類似的「NAT 後面直連」問題，但寫法與對象不同。
+
+## 和手動跑 Peer Relay 的差別
+
+|          | 手動（裝置上跑）                                     | `PeerRelay` CRD                                           |
+| -------- | ---------------------------------------------------- | --------------------------------------------------------- |
+| 部署     | 找機器、SSH、`tailscale set --relay-server-port` 等  | 一份 YAML，operator 建 StatefulSet 與 LB                  |
+| 公開位址 | 自己查、NAT 後面要 `--relay-server-static-endpoints` | LB 位址自動讀取並廣告；`spec.staticEndpoints` 補 NAT 情境 |
+| 高可用   | 自己多架幾台、自己管                                 | 改 `spec.replicas` 即可                                   |
+| 生命週期 | 自己維護、升級、監控                                 | operator 代管，狀態看 `status.endpoints` 與 condition     |
+| grants   | `tailscale.com/cap/relay`                            | 相同                                                      |
+
+兩者吃同一套 grant，tailnet 端的行為沒有差別；要選哪個，取決於 relay 要放叢集內還是叢集外。手動做法與驗證步驟見 [Peer Relay](/features/peer-relay/)。
+
+## 常見問題
+
+- **什麼時候需要 PeerRelay？** 叢集在 VPC／NAT 後面、直連失敗只能走 DERP，或大流量、DERP 太遠時；`tailscale status` 已經是 `direct` 就不需要。
+- **一定要設 grants 嗎？** 要。用 `tailscale.com/cap/relay` 指定誰能用（`src`）與 relay 的 tag（`dst`），否則其他裝置用不到。
+- **公開位址要自己設嗎？** 一般不用——LB 的位址會被自動廣告；NAT 後面或沒有 LB controller 時用 `spec.staticEndpoints`。
+- **多副本有什麼注意事項？** 每個副本一台 LoadBalancer（雲端各自計費）；AWS 用 `elasticIPs` 釘位址時要連 ProxyClass 一起釘 AZ，且會失去跨 AZ 冗餘。
+- **怎麼確認有走 Peer Relay？** `tailscale status` 的連線類型會顯示 `peer-relay`；`tailscale debug peer-relay-servers` 可以列出本機知道的 relay。
+- **官方文件在哪？** 已有 [Host peer relays in Kubernetes](https://tailscale.com/docs/kubernetes-operator/peer-relay) 專頁；install 頁的 CRD 清單還沒列入 PeerRelay，欄位以 `k8s-operator/api.md` 為準。
+
+## 參考資料
+
+- [Tailscale Kubernetes Operator 1.102（官方部落格）](https://tailscale.com/blog/kubernetes-operator-1102)
+- [Host peer relays in Kubernetes with PeerRelay（官方文件）](https://tailscale.com/docs/kubernetes-operator/peer-relay)
+- [Tailscale 原始碼 `k8s-operator/api.md` 的 PeerRelaySpec（v1.104.7）](https://github.com/tailscale/tailscale/blob/v1.104.7/k8s-operator/api.md)
+- [Tailscale 原始碼 `k8s-operator/apis/v1alpha1/types_peerrelay.go`（v1.104.7）](https://github.com/tailscale/tailscale/blob/v1.104.7/k8s-operator/apis/v1alpha1/types_peerrelay.go)
+- [Peer Relay](/features/peer-relay/)
+- [ProxyGroup 與 ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/)

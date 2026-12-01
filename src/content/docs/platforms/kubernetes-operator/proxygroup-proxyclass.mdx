@@ -141,6 +141,8 @@ spec:
 - `selector` 決定用哪些節點的 ExternalIP。端點只對跟節點同網路的裝置有效；節點有公網 IP 才對所有裝置有效。
 - 官方文件註明每個 ProxyGroup 最多 2 個 static endpoints；這功能 v1.86 起提供，只適用 ProxyGroup 代理。
 
+`PeerRelay` 也有自己的 `spec.staticEndpoints` 欄位，用途類似（把 NAT 外側的 `address:port` 直接寫進 CRD、廣告給每個副本），但機制不同——見 [叢集內的 Peer Relay](/platforms/kubernetes-operator/peer-relay/)。
+
 驗證用 `tailscale ping <代理 IP>`：看到 `via 203.0.113.1:31670` 代表走 static endpoint 直連，`via DERP(...)` 代表仍走 relay。
 
 ## 自訂 machine name
