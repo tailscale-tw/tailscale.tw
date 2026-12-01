@@ -84,6 +84,8 @@ go run tailscale.com/cmd/get-authkey@latest -tags tag:ci
 
 `-tags` 必填，另外可加 `-reusable`、`-ephemeral`、`-preauth`（`get-authkey` 需要 Go 1.23 以上）。注意 `-preauth` 的預設是 `true`——不帶就會產生 pre-authorized key、跳過 device approval；這和下一節 `?preauthorized=`（預設 `false`）方向相反，有開 device approval 的 tailnet 要留意。
 
+Kubernetes operator 就是這個模式的典型使用者：它用帶 `auth_keys`、`devices:core` 與 Services scope 的 OAuth client 替自己與代理節點註冊裝置，安裝流程見〈[Kubernetes operator](/platforms/kubernetes-operator/)〉。
+
 ## 直接用 client secret 註冊節點
 
 不想先產生 auth key、再拿 auth key 去登入，也可以把 OAuth client secret **直接當 auth key 用**。v1.104 有專門的 `--client-secret` 旗標：

@@ -1,0 +1,187 @@
+---
+title: Kubernetes operator 群組化：概觀、架構與安裝
+description: Tailscale Kubernetes operator 群組首頁：架構與 tag 身分、八個 CRD 的作用、tagOwners 兩種寫法、OAuth client 與兩種安裝法、相容性與 k3s 注意事項。
+sidebar:
+  order: 6
+  group:
+    label: Kubernetes operator
+datePublished: 2026-10-13
+---
+
+Tailscale 官方的 [Kubernetes operator](https://tailscale.com/kb/1236/kubernetes-operator) 把 tailnet 接進 Kubernetes 叢集：在叢集內跑一個 operator，它會依你建立的資源自動開關 Tailscale 節點，把叢集裡的服務暴露給 tailnet（ingress）、讓叢集內的 Pod 連到 tailnet 上的裝置（egress）、或把 Kubernetes API server 接到 tailnet。所有暴露都用 Tailscale 的身分與存取規則控管，不必開 NodePort、不必設定防火牆——適合不想把服務開到公網、又要讓分散的裝置或另一個叢集安全連進來的團隊，homelab 的 k3s 也常這樣用。
+
+這篇是系列群組首頁：先講運作架構與 CRD 地圖，再走一遍安裝（tag、OAuth client、Helm 與 static manifest）與相容性；Ingress、Connector、ProxyGroup 的詳細用法在各自的子頁。
+
+> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。欄位名稱與 CRD 清單以 v1.104.7 的 `cmd/k8s-operator/` 與 `k8s-operator/api.md` 核對；chart 的 `version`／`appVersion` 在發行時才替換成 Tailscale 版本號，原始碼內是佔位值（`version: 0.1.0`、`appVersion: stable`）。範例叢集以 k3s 為對象，寫作時最新穩定版為 v1.37.2+k3s1（Kubernetes v1.37）。
+
+## 子頁導覽
+
+- [Ingress：把叢集服務接進 tailnet 或公開到網際網路](/platforms/kubernetes-operator/ingress/)：Service 註解、LoadBalancer、Ingress 三種暴露方式，以及 Funnel。
+- [Connector：subnet router、exit node、app connector 與 4via6](/platforms/kubernetes-operator/connector/)：在叢集內跑 subnet router、exit node 或 app connector。
+- [ProxyGroup 與 ProxyClass：高可用與 proxy 客製化](/platforms/kubernetes-operator/proxygroup-proxyclass/)：一組多副本代理做高可用與共用，以及代理的客製化參數。
+
+## 運作方式與架構
+
+operator 本身是一組 Deployment，裝在 `tailscale` namespace，管理 CRD 與 RBAC。你建立標準的 Kubernetes 資源（Service、Ingress）或 Tailscale 的 CRD 後，operator 就為它建立對應的代理節點：由 StatefulSet 管理的 Pod 內跑 `tailscaled`，以 tag 身分加入 tailnet，再把流量轉給叢集內的 Service。
+
+- **tag 身分**：operator 自己的節點帶 `tag:k8s-operator`，它建立的代理節點預設帶 `tag:k8s`（CRD 大多可用 `spec.tags` 自訂）。tailnet 的 ACL 與 grants 都對準這兩個 tag。
+- **Secret**：每個代理 Pod 都有保存 tailscaled 設定與狀態的 config／state Secret，Pod 重建後能沿用原本的節點身分。
+- **StatefulSet**：個別 Ingress／Service 對應一個單副本 StatefulSet；ProxyGroup 則是一組多副本 StatefulSet。
+
+三個方向的資料路徑：
+
+- **Ingress（L3 或 L7）**：L3 用 `tailscale.com/expose` 註解或 `loadBalancerClass: tailscale`，代理用 iptables／nftables 把連到 tailnet IP 的流量 DNAT 到 Service 的 ClusterIP；L7 用 `ingressClassName: tailscale` 的 Ingress，代理以 [Tailscale Serve](/features/serve/)（operator 直接呼叫 tailscaled 的 local API `SetServeConfig`，不是 CLI）轉發 HTTP/HTTPS。
+- **Egress（L3）**：建立 `type: ExternalName` 的 Service 並加 `tailscale.com/tailnet-fqdn` 註解，operator 建立代理 Pod 與指向它的 headless Service，再把 ExternalName Service 的 `spec.externalName` 改指到 headless Service——叢集內的 Pod 就能用一般 Service 名稱連到 tailnet 上的裝置。
+- **API server**：把 Kubernetes API server 接到 tailnet，可以在 operator 內跑 in-process proxy（連到 operator 自己的 tailnet 位址），或用專屬的 ProxyGroup 副本；有 auth（去掉原有 Authorization 標頭、改帶 impersonation headers）與 noauth 兩種模式。
+
+## CRD 地圖
+
+v1.104.7 的 operator 一共安裝八個 CRD：
+
+| CRD                                                                 | 作用                                                                                                  |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| [Connector](/platforms/kubernetes-operator/connector/)              | 在叢集內跑一台 subnet router、exit node 或 app connector。                                            |
+| [ProxyGroup](/platforms/kubernetes-operator/proxygroup-proxyclass/) | 一組 ingress／egress／kube-apiserver 代理節點，提供高可用與多資源共用。                               |
+| [ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/) | 客製化 operator 建立的代理（StatefulSet 參數、metrics、Let's Encrypt staging、static endpoints 等）。 |
+| DNSConfig                                                           | 讓叢集內的 workload 能解析 tailnet 的 MagicDNS 名稱。                                                 |
+| Recorder                                                            | 部署 tsrecorder 節點錄製 SSH session。官方已停止提供 tsrecorder，既有用戶支援到 2027 年 8 月。        |
+| Tailnet                                                             | 指定 operator 使用的 tailnet 與憑證，一個 operator 可同時管理多個 tailnet 的資源。                    |
+| PeerRelay（1.102 新增）                                             | 在叢集內跑 Peer Relay 節點，NAT 環境無法直連時改由它轉送（見 [Peer Relay](/features/peer-relay/)）。  |
+| ProxyGroupPolicy                                                    | 以 namespace 為單位，限定哪些 ProxyGroup 可以被該 namespace 的 Ingress／Service 使用。                |
+
+DNSConfig、Recorder、Tailnet、PeerRelay、ProxyGroupPolicy 的詳細用法會在後續文章補上。
+
+## 安裝
+
+### 1. 設定 tag
+
+先到 Admin console 的 [Access controls](https://console.tailscale.com/admin/acls) 加入兩個 tag：`tag:k8s-operator` 給 operator 自己，`tag:k8s` 給 operator 建立的代理節點。重點是讓 `tag:k8s-operator` 成為 `tag:k8s` 的 owner，operator 才有權建立帶 `tag:k8s` 的節點：
+
+```json
+{
+  "tagOwners": {
+    "tag:k8s-operator": [],
+    "tag:k8s": ["tag:k8s-operator"]
+  }
+}
+```
+
+官方兩份文件的 `tag:k8s-operator` owner 寫法不同：[Install the operator](https://tailscale.com/docs/kubernetes-operator/install-operator) 頁寫空陣列 `[]`，[Quickstart](https://tailscale.com/docs/kubernetes-operator/quickstart) 頁寫 `["autogroup:admin"]`。兩者效果相同：
+
+- **`[]`**：tag 沒有明列 owner 時，Owner、Admin、Network admin 隱性擁有它。
+- **`["autogroup:admin"]`**：把這層意思明寫出來。
+
+operator 是透過下一步的 OAuth client 拿到 `tag:k8s-operator`，不靠 tagOwners，所以兩種寫法都能用。tag 的寫法見 [Tags 與 auth key](/admin/tags-auth-keys/)。
+
+### 2. 建立 OAuth client
+
+operator 需要 OAuth 憑證來呼叫 Tailscale API、替自己與代理節點建立 auth key。到 Admin console 的 [Trust credentials](https://console.tailscale.com/admin/settings/trust-credentials) 建立一個 OAuth client，以下三個 scope 都要勾 **Read** 與 **Write**（install 頁的文字只強調 `write`，Quickstart 的步驟是 Read 與 Write 都勾）：
+
+- **General > Services**
+- **Devices > Core**
+- **Keys > Auth Keys**
+
+並在 **Tags** 選擇 **Add tags → `tag:k8s-operator`**。產生後記下 **Client ID** 與 **Client secret**（只顯示一次）。OAuth client 的運作見 [OAuth client](/admin/oauth-clients/)。
+
+### 3. 用 Helm 安裝
+
+Tailscale 的 operator chart 有兩個 repo：
+
+- **stable**：`https://pkgs.tailscale.com/helmcharts`，放已充分測試的穩定版 chart。
+- **unstable**：`https://pkgs.tailscale.com/unstable/helmcharts`，放兩個正式發行之間的最新變更。
+
+兩者是同一個 chart 的不同版本，可以互相升級。裝 stable 版：
+
+```bash
+helm repo add tailscale https://pkgs.tailscale.com/helmcharts
+helm repo update
+helm upgrade --install tailscale-operator tailscale/tailscale-operator \
+  --namespace=tailscale \
+  --create-namespace \
+  --set-string oauth.clientId="<OAuth client ID>" \
+  --set-string oauth.clientSecret="<OAuth client secret>" \
+  --wait
+```
+
+裝完後 operator 會建立 `tailscale` namespace、`operator` Deployment、RBAC，以及 `tailscale` IngressClass 和 Connector、ProxyGroup 等 CRD。官方文件另註明：新 stable 版的 Helm chart 與容器映像會在 release 後幾天才上架，升級到最新版後若一時還裝不到對應 chart 版本是正常的。
+
+### 4. 用 static manifest 安裝
+
+不用 Helm 的話，直接下載 [operator.yaml](https://github.com/tailscale/tailscale/blob/main/cmd/k8s-operator/deploy/manifests/operator.yaml)：
+
+1. 下載 manifest 檔。
+2. 把 `# SET CLIENT ID HERE` 與 `# SET CLIENT SECRET HERE` 換成你的 Client ID 與 Client secret（值用引號包起來，避免 YAML 解析問題）。
+3. `kubectl apply -f operator.yaml`。
+
+### 驗證
+
+到 Admin console 的 [Machines](https://console.tailscale.com/admin/machines) 頁面，應能看到一台名為 `tailscale-operator`、帶 `tag:k8s-operator` 的節點（映像檔下載與 Pod 啟動需要一點時間）。
+
+## 相容性
+
+依官方[相容性文件](https://tailscale.com/docs/kubernetes-operator/reference/compatibility)：
+
+- **operator 與代理的版本**：官方建議兩者同版本。operator 支援比自己舊最多 4 個 minor 版本的代理，不支援比自己新的代理。
+- **Kubernetes**：最早支援 v1.23.0。
+- **CNI**：代理的轉送與防火牆規則只設在 Pod 自己的 network namespace，節點上的路由與防火牆設定不影響代理，因此多數 CNI 都能直接運作。已知例外是 Cilium 的 kube-proxy replacement + socket load balancing 模式——Pod 連 ClusterIP 的流量會繞過 Tailscale 的防火牆，要用 `tailscale.com/expose`、LoadBalancer Service 或 Connector 暴露服務前，需在 Cilium 開啟 bypassing socket load balancer in Pods' namespaces。
+- **EKS Fargate**：受限於 privileged container 與 `CAP_NET_ADMIN`，只支援 Ingress 與 API server proxy，不支援 ingress／egress Service 與 Connector。
+- **TLS 憑證**：operator 自動替 Ingress 與 API server proxy 申請憑證，效期 90 天、約在 2/3 效期時自動續簽（要有流量才會續簽）；憑證過期後，下次請求會自動觸發重簽。
+
+## k3s 特有的注意事項
+
+k3s 預設內建兩個會跟你搶資源的元件，安裝與設定時要特別留神：
+
+- **Traefik**：k3s 預設用 Traefik 當 Ingress controller，`traefik` IngressClass 標記為**預設 class**。Tailscale operator 建立的是另一個非預設的 `tailscale` IngressClass，因此你建立的 Ingress **一定要寫 `ingressClassName: tailscale`**，否則會被 Traefik 搶去處理（在節點的 80／443 埠開對外服務）。反過來，也別把 `tailscale` IngressClass 設成預設——operator 會拒絕帶有預設標記的 `tailscale` IngressClass。
+- **ServiceLB**：k3s 預設用 ServiceLB（前身 Klipper LoadBalancer）當 LoadBalancer 實作。`type: LoadBalancer` 但**沒有指定 `loadBalancerClass`** 的 Service 會被 ServiceLB 接手、在節點上以 hostPort 綁定該 service port；指定 `loadBalancerClass: tailscale` 後才由 Tailscale operator 接手，不會去佔用 hostPort。
+
+簡單說：在 k3s 上，要接進 tailnet 的資源一律明確指定 `ingressClassName: tailscale` 或 `loadBalancerClass: tailscale`，別依賴預設值。
+
+## 最小權限的 grants
+
+前面為了方便，ACL 若維持 tailnet 預設的「全開」規則（`{"action":"accept","src":["*"],"dst":["*:*"]}`），tailnet 裡任何人都能連到 operator 暴露的所有服務。要收斂，刪掉預設全開規則，只放行需要的連線。例如只讓 `group:dev` 連到 `tag:k8s` 代理節點的 443 埠：
+
+```json
+{
+  "tagOwners": {
+    "tag:k8s-operator": [],
+    "tag:k8s": ["tag:k8s-operator"]
+  },
+  "autoApprovers": {
+    "services": {
+      "tag:k8s": ["tag:k8s"]
+    }
+  },
+  "grants": [
+    {
+      "src": ["group:dev"],
+      "dst": ["tag:k8s"],
+      "ip": ["tcp:443"]
+    }
+  ]
+}
+```
+
+- 代理節點都帶 `tag:k8s`，所以 `dst` 對準 `tag:k8s`、`ip` 只開必要的埠。
+- 用 L3 暴露資料庫時，把對應埠（例如 `tcp:5432`）加進 `ip`。
+- 若還用 API server proxy，要另外放行對 `tag:k8s-operator` 的 443 連線。
+
+規則的寫法見 [ACL / Grants 入門](/admin/acl-grants/)。
+
+## 常見問題
+
+- **operator 適合誰用？** 不想開 NodePort 或防火牆、要把叢集服務安全接進 tailnet 的團隊；homelab（例如 k3s）也很常見。
+- **tagOwners 的 `[]` 和 `["autogroup:admin"]` 差在哪？** 效果相同：空陣列靠「tag 沒有明列 owner 時由 Owner、Admin、Network admin 隱性擁有」的預設規則，後者是明寫。operator 透過 OAuth client 拿 tag，不受影響。
+- **stable 與 unstable chart 差在哪？** 同一個 chart 的兩個發行渠道：stable 放已測試的穩定版，unstable 放兩次正式發行之間的最新變更，可以互相升級。
+- **k3s 上要特別注意什麼？** 一律明確指定 `ingressClassName: tailscale` 或 `loadBalancerClass: tailscale`，否則會被預設的 Traefik 或 ServiceLB 搶走。
+- **operator 和代理節點一定要同版本嗎？** 建議一致；operator 支援舊最多 4 個 minor 版本的代理，代理不能比 operator 新。
+- **支援哪些 Kubernetes 版本？** 官方支援 v1.23.0 以上。
+
+## 參考資料
+
+- [Tailscale Kubernetes Operator（官方 KB）](https://tailscale.com/kb/1236/kubernetes-operator)
+- [Install the Tailscale Kubernetes Operator（官方文件）](https://tailscale.com/docs/kubernetes-operator/install-operator)
+- [Quickstart tutorial for the Tailscale Kubernetes Operator（官方文件）](https://tailscale.com/docs/kubernetes-operator/quickstart)
+- [Tailscale Kubernetes Operator architecture（官方文件）](https://tailscale.com/docs/kubernetes-operator/concepts/architecture)
+- [Compatibility for the Tailscale Kubernetes Operator（官方文件）](https://tailscale.com/docs/kubernetes-operator/reference/compatibility)
+- [Group devices with tags（官方文件）](https://tailscale.com/docs/features/tags)
+- [Tailscale 原始碼 `cmd/k8s-operator/`（v1.104.7）](https://github.com/tailscale/tailscale/tree/v1.104.7/cmd/k8s-operator)

@@ -1,0 +1,73 @@
+---
+title: Kubernetes operator 的 ProxyGroup 與 ProxyClass：高可用與 proxy 客製化
+description: 用 ProxyGroup 把一組代理副本做成高可用：ingress／egress／kube-apiserver 三種類型、proxy-group 註解與 Tailscale Services 的 autoApprover。
+sidebar:
+  order: 3
+  label: ProxyGroup 與 ProxyClass
+---
+
+要避免代理節點單點故障、或讓多個 Ingress／Service 共用一組代理，用 `ProxyGroup`。`spec.type` 的 `ingress`、`egress`、`kube-apiserver` 三種類型對應 operator 的三個方向；底層靠 Tailscale Services 讓多個副本共用同一個 MagicDNS 名稱。
+
+> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。範例以 k3s 叢集為對象。
+
+## ProxyGroup：高可用與三種類型
+
+單一 Ingress 或 Service 只會得到一個代理 Pod，Pod 重啟時會短暫中斷。`ProxyGroup` 改用一組 `StatefulSet` 副本（預設 2 個，用 `spec.replicas` 調整），一個 ProxyGroup 可以服務多個 Ingress／Service，副本掛掉時自動由其他副本接手。
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: ProxyGroup
+metadata:
+  name: ingress-proxies
+spec:
+  type: ingress
+  replicas: 2
+```
+
+`spec.type` 有三種，用途對應 operator 的三種方向：
+
+- **`ingress`**：把叢集內的服務暴露給 tailnet。
+- **`egress`**：讓叢集內的 Pod 連到 tailnet 上的裝置。
+- **`kube-apiserver`**：把 Kubernetes API server 接到 tailnet（可選 auth／noauth 模式）。
+
+要套用 ProxyGroup，在 Ingress 或 Service 加 `tailscale.com/proxy-group` 註解：
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: my-app
+  annotations:
+    tailscale.com/proxy-group: ingress-proxies
+    tailscale.com/hostname: my-app
+spec:
+  type: LoadBalancer
+  loadBalancerClass: tailscale
+  # ...
+```
+
+ProxyGroup 底層用 [Tailscale Services](/features/tailscale-services/) 讓多個副本共用同一個 MagicDNS 名稱，因此需要在 ACL 加上 services 的 autoApprover（`tag:k8s` 自己核准自己）：
+
+```json
+{
+  "autoApprovers": {
+    "services": {
+      "tag:k8s": ["tag:k8s"]
+    }
+  }
+}
+```
+
+L3 與 L7 的差別同樣適用於 ProxyGroup：`type: ingress` 的 ProxyGroup 接 L7 Ingress（走 Serve、有 `*.ts.net` 憑證）時處理 HTTP/HTTPS，接 L3 Service（走 DNAT）時處理原始 TCP/UDP。官方文件沒有說明 ProxyGroup 對 L3／L7 另有不同行為，兩者主要差異就是 [Ingress 子頁](/platforms/kubernetes-operator/ingress/)描述的 L3 與 L7。
+
+## 常見問題
+
+- **ProxyGroup 和直接暴露差在哪？** 直接暴露只會有一個代理 Pod，Pod 重啟會短暫中斷；ProxyGroup 用多副本 StatefulSet 提供高可用，且能服務多個 Ingress／Service。
+- **三種 type 怎麼選？** 對應 operator 的三個方向：`ingress` 把叢集服務接給 tailnet、`egress` 讓 Pod 連到 tailnet、`kube-apiserver` 把 API server 接到 tailnet。
+- **為什麼要加 services 的 autoApprover？** ProxyGroup 底層用 Tailscale Services 共用 MagicDNS 名稱，需要 `tag:k8s` 自己核准自己。
+
+## 參考資料
+
+- [Use ProxyGroup for high availability proxies（官方文件）](https://tailscale.com/docs/kubernetes-operator/concepts/proxygroup)
+- [Tailscale Services](/features/tailscale-services/)
+- [Tailscale 原始碼 `cmd/k8s-operator/`（v1.104.7）](https://github.com/tailscale/tailscale/tree/v1.104.7/cmd/k8s-operator)

@@ -1,0 +1,99 @@
+---
+title: Kubernetes operator Ingress：把叢集服務接進 tailnet 或公開到網際網路
+description: "把叢集裡的服務接進 tailnet：tailscale.com/expose 註解與 loadBalancerClass: tailscale 兩種 L3 做法、Ingress 的 L7 做法、HTTPS 憑證與 Funnel。"
+sidebar:
+  order: 1
+  label: Ingress
+---
+
+要把叢集裡的服務接進 tailnet，有三種做法：在 Service 加 `tailscale.com/expose` 註解、把 Service 設成 `type: LoadBalancer` 搭配 `loadBalancerClass: tailscale`，或建立 `ingressClassName: tailscale` 的 Ingress。前兩種走 L3（原始 TCP/UDP，用 tailnet IP 連線，適合資料庫、訊息佇列），第三種走 L7（`*.ts.net` 的 MagicDNS 名稱與自動申請的 HTTPS 憑證，適合網頁與 API）；加 `tailscale.com/funnel` 註解還能公開到網際網路。這篇逐一說明三種做法與適用情境。
+
+> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。範例以 k3s 叢集為對象。
+
+## 暴露服務的三種方式
+
+### 方式一：Service 加 `tailscale.com/expose` 註解（L3）
+
+在 Service 加一行註解，operator 就會把它暴露到 tailnet。Service 可維持 `ClusterIP` 型態，不必改成 LoadBalancer：
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  annotations:
+    tailscale.com/expose: "true"
+spec:
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+```
+
+預設的 tailnet 主機名稱是 `<namespace>-<service 名稱>`，例如 `default-postgres.<你的 tailnet>.ts.net`。要自訂，加 `tailscale.com/hostname` 註解。
+
+### 方式二：LoadBalancer + `loadBalancerClass: tailscale`（L3）
+
+效果和方式一相同，改用標準的 LoadBalancer 欄位：
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  type: LoadBalancer
+  loadBalancerClass: tailscale
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+```
+
+裝完後用 `kubectl get service postgres`，`EXTERNAL-IP` 欄位會出現這個 Service 的 Tailscale IP（`100.x.y.z`），tailnet 上的裝置就能用 `100.x.y.z:5432` 或 MagicDNS 名稱連線。L3 走的是原始 TCP/UDP，**不需要開啟 HTTPS**，適合資料庫、訊息佇列等非 HTTP 服務。
+
+### 方式三：Ingress（L7）
+
+要暴露網頁、API 這類 HTTP/HTTPS 服務，用 Ingress，`ingressClassName` 設為 `tailscale`：
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: my-app
+spec:
+  ingressClassName: tailscale
+  tls:
+    - hosts:
+        - my-app
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: my-app
+                port:
+                  number: 80
+```
+
+- `tls.hosts` 的第一個值決定 tailnet 主機名稱（取第一個標籤），上例會得到 `my-app.<你的 tailnet>.ts.net`，透過 `https://my-app.<你的 tailnet>.ts.net` 存取。
+- operator 會**自動**向 Let's Encrypt 申請 `*.ts.net` 的 TLS 憑證，你不需要建立 Secret。前提是 tailnet 要先[開啟 HTTPS](/features/https-certificates/)，否則憑證不會簽發。每個 tailnet 每週有 50 個新主機名稱的憑證額度，測試時可用 `ProxyClass` 的 `useLetsEncryptStagingEnvironment` 切到 staging 環境。
+- 預設只開 443。要讓 HTTP 自動跳 HTTPS，加 `tailscale.com/http-redirect: "true"` 註解（會另開 80 埠）。
+- 想公開到網際網路（不必裝 Tailscale 就能連），加 `tailscale.com/funnel: "true"` 註解，見 [Tailscale Funnel](/features/funnel/)。注意：開 Funnel 前要在 ACL 的 `nodeAttrs` 給 `tag:k8s` 加上 `funnel` 屬性，否則不會生效。
+
+## 常見問題
+
+- **三種方式怎麼選？** HTTP/HTTPS 服務用 Ingress（L7，有 MagicDNS 名稱與自動憑證）；資料庫、訊息佇列等非 HTTP 服務用 `tailscale.com/expose` 註解或 LoadBalancer（L3，原始 TCP/UDP）。
+- **L3 要開 HTTPS 嗎？** 不用。L3 走原始 TCP/UDP，不需要 HTTPS。
+- **憑證會自動簽發嗎？** 會。operator 自動向 Let's Encrypt 申請 `*.ts.net` 憑證，前提是 tailnet 已開啟 HTTPS。
+
+## 參考資料
+
+- [Expose cluster workloads to your tailnet with Ingress（官方 KB）](https://tailscale.com/kb/1439/kubernetes-operator-cluster-ingress)
+- [Expose cluster workloads to your tailnet（官方文件）](https://tailscale.com/docs/kubernetes-operator/ingress)
+- [Tailscale Funnel](/features/funnel/)
+- [HTTPS 憑證](/features/https-certificates/)
