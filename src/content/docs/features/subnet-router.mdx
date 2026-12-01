@@ -141,6 +141,7 @@ sudo tailscale set --snat-subnet-routes=false
 - **IP cam 與 Frigate**：攝影機裝不了 Tailscale 時，用 subnet router 只開放 Frigate 主機的認證埠、不暴露攝影機本體，見 [Frigate NVR 與 IP cam：透過 subnet router 看家](/use-cases/frigate-cameras/)。
 - **以網域而不是 IP 路由**：只想把特定網域（例如 SaaS）的流量集中到一台出口、配合服務的 IP allowlist 時，用 [App connectors](/features/app-connectors/) 比 subnet router 更省事——它會自動解析網域、廣告路由，不必自己維護網段。
 - **Kubernetes 叢集當 Subnet Router**：用 Tailscale operator 的 Connector CRD 把 Pod／Service CIDR 廣告給 tailnet，也支援 4via6 路由，見 [Kubernetes operator Connector](/platforms/kubernetes-operator/connector/)。
+- **Kubernetes 叢集連到 subnet router 後面的 IP**：反方向（Pod 連內網裝置）用 operator 的 egress 代理，記得開 `acceptRoutes` 的 ProxyClass，見 [Kubernetes operator Egress](/platforms/kubernetes-operator/egress/)。
 
 ## 參考資料
 

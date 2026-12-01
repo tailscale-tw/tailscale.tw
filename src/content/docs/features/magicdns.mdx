@@ -59,6 +59,8 @@ MagicDNS 的開關是整個 tailnet 共用的。只有某台裝置有問題時�
 - **Windows**：用 Name Resolution Policy Table（NRPT）規則，只把特定網域交給 Tailscale。
 - **Linux**：搭配 systemd-resolved 時可以做到只接管特定網域；沒有 systemd-resolved 等 DNS 管理程式時，`tailscaled` 會直接改寫 `/etc/resolv.conf`，讓所有查詢都經過 `100.100.100.100`。
 
+Kubernetes 叢集內的 Pod 沒有 `100.100.100.100` 可用：要讓 Pod 用 MagicDNS 名稱連 tailnet 裝置，可以用 Tailscale operator 的 DNSConfig 在叢集內建 nameserver，再把 `.ts.net` 的查詢導過去，見〈[Kubernetes operator Egress](/platforms/kubernetes-operator/egress/)〉。
+
 MagicDNS 不能新增任意的 DNS 紀錄（例如替某個服務多取一個名稱），官方在 [GitHub issue #1543](https://github.com/tailscale/tailscale/issues/1543) 追蹤這項需求。需要自訂名稱時，用下面的 split DNS 交給自己的 DNS 伺服器。
 
 ## Nameserver：tailnet 共用的 DNS 伺服器

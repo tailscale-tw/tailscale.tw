@@ -17,6 +17,7 @@ Tailscale 官方的 [Kubernetes operator](https://tailscale.com/kb/1236/kubernet
 ## 子頁導覽
 
 - [Ingress：把叢集服務接進 tailnet 或公開到網際網路](/platforms/kubernetes-operator/ingress/)：L3 與 L7 兩種暴露方式、Let's Encrypt 憑證與速率限制、Funnel 與 ProxyGroup 高可用。
+- [Egress：讓 Pod 連到 tailnet 上的裝置](/platforms/kubernetes-operator/egress/)：ExternalName Service 兩種目標寫法、subnet router 後面的 IP、IPv6 與 DNSConfig、RDS 反向用法。
 - [Connector：subnet router、exit node、app connector 與 4via6](/platforms/kubernetes-operator/connector/)：在叢集內跑 subnet router、exit node 或 app connector，含 4via6 路由與狀態判讀。
 - [ProxyGroup 與 ProxyClass：高可用與 proxy 客製化](/platforms/kubernetes-operator/proxygroup-proxyclass/)：多副本代理的高可用與共用、ProxyClass 客製化（labels、resources、metrics）、static endpoints 與 ProxyGroupPolicy。
 
@@ -38,18 +39,18 @@ operator 本身是一組 Deployment，裝在 `tailscale` namespace，管理 CRD 
 
 v1.104.7 的 operator 一共安裝八個 CRD：
 
-| CRD                                                                 | 作用                                                                                                  |
-| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| [Connector](/platforms/kubernetes-operator/connector/)              | 在叢集內跑一台 subnet router、exit node 或 app connector。                                            |
-| [ProxyGroup](/platforms/kubernetes-operator/proxygroup-proxyclass/) | 一組 ingress／egress／kube-apiserver 代理節點，提供高可用與多資源共用。                               |
-| [ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/) | 客製化 operator 建立的代理（StatefulSet 參數、metrics、Let's Encrypt staging、static endpoints 等）。 |
-| DNSConfig                                                           | 讓叢集內的 workload 能解析 tailnet 的 MagicDNS 名稱。                                                 |
-| Recorder                                                            | 部署 tsrecorder 節點錄製 SSH session。官方已停止提供 tsrecorder，既有用戶支援到 2027 年 8 月。        |
-| Tailnet                                                             | 指定 operator 使用的 tailnet 與憑證，一個 operator 可同時管理多個 tailnet 的資源。                    |
-| PeerRelay（1.102 新增）                                             | 在叢集內跑 Peer Relay 節點，NAT 環境無法直連時改由它轉送（見 [Peer Relay](/features/peer-relay/)）。  |
-| ProxyGroupPolicy                                                    | 以 namespace 為單位，限定哪些 ProxyGroup 可以被該 namespace 的 Ingress／Service 使用。                |
+| CRD                                                                 | 作用                                                                                                         |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| [Connector](/platforms/kubernetes-operator/connector/)              | 在叢集內跑一台 subnet router、exit node 或 app connector。                                                   |
+| [ProxyGroup](/platforms/kubernetes-operator/proxygroup-proxyclass/) | 一組 ingress／egress／kube-apiserver 代理節點，提供高可用與多資源共用。                                      |
+| [ProxyClass](/platforms/kubernetes-operator/proxygroup-proxyclass/) | 客製化 operator 建立的代理（StatefulSet 參數、metrics、Let's Encrypt staging、static endpoints 等）。        |
+| DNSConfig                                                           | 讓叢集內的 workload 能解析 tailnet 的 MagicDNS 名稱（見 [Egress](/platforms/kubernetes-operator/egress/)）。 |
+| Recorder                                                            | 部署 tsrecorder 節點錄製 SSH session。官方已停止提供 tsrecorder，既有用戶支援到 2027 年 8 月。               |
+| Tailnet                                                             | 指定 operator 使用的 tailnet 與憑證，一個 operator 可同時管理多個 tailnet 的資源。                           |
+| PeerRelay（1.102 新增）                                             | 在叢集內跑 Peer Relay 節點，NAT 環境無法直連時改由它轉送（見 [Peer Relay](/features/peer-relay/)）。         |
+| ProxyGroupPolicy                                                    | 以 namespace 為單位，限定哪些 ProxyGroup 可以被該 namespace 的 Ingress／Service 使用。                       |
 
-DNSConfig、Recorder、Tailnet、PeerRelay、ProxyGroupPolicy 的詳細用法會在後續文章補上。
+Recorder、Tailnet、PeerRelay、ProxyGroupPolicy 的詳細用法會在後續文章補上。
 
 ## 安裝
 
