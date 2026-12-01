@@ -1,0 +1,136 @@
+---
+title: 多叢集：用 Tailscale Services 讓多個 Kubernetes 叢集共用服務名稱
+description: 多叢集共用同一個 MagicDNS 服務名稱：active-passive 與 regional routing／MagicRoute 的選路差異、service mirroring 與 ArgoCD，以及個人方案的能與不能。
+sidebar:
+  order: 3.75
+  label: 多叢集
+---
+
+同一個應用部署在多個叢集（跨區備援、多雲）時，可以讓所有叢集**共用同一個 MagicDNS 名稱**：各叢集用相同的 Ingress 名稱與各自的 ProxyGroup，operator 會把兩邊的代理副本都註冊成同一個 Tailscale Service 的後端，用戶端連一個名稱就能自動選叢集、掛掉還會接手。怎麼「選」由方案決定：所有方案預設**主備容錯**（active-passive）；Premium／Enterprise 可開 **regional routing** 依 DERP 區域就近選路，或 beta 的 **MagicRoute** 用優先分數選路。所以 homelab／個人方案做得到「共用名稱＋故障接手」，做不到「依地理位置就近分流」。反向需求（叢集 B 連叢集 A 的服務）用 service mirroring，多叢集維運可以搭 ArgoCD——這篇四件事一起講。
+
+> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。官方 multi-cluster 教學以 regional routing 為前提；無 regional routing 時的行為依官方 [Route selection](https://tailscale.com/docs/features/route-selection) 文件（active-passive 為全方案預設）推導。範例以 k3s 叢集為對象（寫作時最新穩定版 v1.37.2+k3s1，Kubernetes v1.37）。
+
+## 原理：一個名稱、多個叢集
+
+各叢集部署同一個應用，Ingress 的 `spec.tls.hosts` 寫**同一個名稱**，並各自用一個 ProxyGroup（`hostnamePrefix` 每叢集不同，例如 `eu-west`、`us-east`，用來在 tailnet 裡區分兩邊的代理節點）。operator 會把兩個叢集的代理副本都註冊成**同一個 Tailscale Service** 的後端（概念見 [Tailscale Services](/features/tailscale-services/)），用戶端連 `https://<名稱>.<tailnet>.ts.net` 時，由 tailnet 的 **route selection** 決定走哪邊。
+
+選路模式與方案（依官方 [Route selection](https://tailscale.com/docs/features/route-selection) 文件）：
+
+| 模式                                      | 行為                                        | 方案                              |
+| ----------------------------------------- | ------------------------------------------- | --------------------------------- |
+| **Active-passive failover**（預設）       | 選最早加入的後端當主機，掛了依序接手        | 所有方案                          |
+| **Regional routing**                      | 依用戶端到各 DERP 區域的延遲就近選區        | Premium、Enterprise               |
+| **Regional routing + in-region failover** | 先選區、區內主備容錯                        | Premium、Enterprise（需支援開啟） |
+| **MagicRoute**（beta）                    | 依優先分數替每個用戶端選後端，支援自架 DERP | Premium、Enterprise（opt-in）     |
+
+官方 multi-cluster 教學把 regional routing 列為前提（頁首就標明 Premium／Enterprise）。**個人方案與 homelab**：預設的 active-passive 同樣適用於「同一個 Tailscale Service 的 hosts」（官方 route selection 文件把 Tailscale Service hosts 列為選路對象），所以多叢集共用名稱＋故障接手做得到；做不到的是依地理位置就近分流。regional routing 不相容自架 DERP，MagicRoute 相容（細節見 [MagicRoute](/features/magicroute/) 與[方案比較](/getting-started/plans/)）。
+
+另外注意 Let's Encrypt 額度：同一個主機名稱由不同叢集各自簽發，計入「每週 5 張重複憑證」的額度（見 [Ingress 子頁](/platforms/kubernetes-operator/ingress/)的憑證額度段落），大量叢集共用名稱時要留意。
+
+## 實作：多叢集 ingress
+
+在**每個叢集**做三件事（以下簡化官方教學）：
+
+1. 建立 ProxyGroup 與 ProxyClass。`hostnamePrefix` 每叢集唯一；測試期先用 staging 憑證（`useLetsEncryptStagingEnvironment: true`，staging 憑證不計正式額度）：
+
+   ```yaml
+   apiVersion: tailscale.com/v1alpha1
+   kind: ProxyGroup
+   metadata:
+     name: ingress-proxies
+   spec:
+     type: ingress
+     hostnamePrefix: eu-west
+     replicas: 2
+     proxyClass: letsencrypt-staging
+   ---
+   apiVersion: tailscale.com/v1alpha1
+   kind: ProxyClass
+   metadata:
+     name: letsencrypt-staging
+   spec:
+     useLetsEncryptStagingEnvironment: true
+   ```
+
+2. 部署應用與 Ingress，`tls.hosts` 兩個叢集**寫一樣的名稱**：
+
+   ```yaml
+   apiVersion: networking.k8s.io/v1
+   kind: Ingress
+   metadata:
+     name: nginx
+     annotations:
+       tailscale.com/proxy-group: ingress-proxies
+   spec:
+     defaultBackend:
+       service:
+         name: nginx
+         port:
+           number: 80
+     ingressClassName: tailscale
+     tls:
+       - hosts:
+           - nginx
+   ```
+
+3. 驗證：`kubectl get ingress nginx` 看名稱；`curl -ksS https://nginx.<tailnet>.ts.net`（staging 憑證要 `-k`）；到 Admin console 的 [Services](https://console.tailscale.com/admin/services) 頁確認**兩個叢集**的 proxy pods 都列為這個 Service 的 backends。測試完把 ProxyClass 的 `useLetsEncryptStagingEnvironment` 改回 `false` 換正式憑證。
+
+官方教學的完整前置（兩個叢集、每叢集都裝 operator、HA 權限、`autoApprovers` services、開啟 regional routing、用戶端接受路由）見[官方 multi-cluster 頁](https://tailscale.com/docs/kubernetes-operator/ingress/multi-cluster)。上面 L7（Ingress）的做法，L3（Service 加 `tailscale.com/expose` 或 `loadBalancerClass`）也適用（官方註明）。切換到 MagicRoute 時，Tailscale Service 與 Ingress 資源**都不用重建**，選路直接改依優先分數（官方文件）。
+
+## 跨叢集連線：service mirroring
+
+「共用名稱」是對 tailnet 用戶端；反過來，**叢集 B 裡的 Pod 要連叢集 A 的服務**，官方叫 service mirroring：叢集 A 先用 ingress 把服務暴露給 tailnet（或直接用它多叢集的名稱），叢集 B 再建一個 egress 的 ExternalName Service 指向那個 MagicDNS 名稱——之後叢集 B 的工作負載就能用一般 Kubernetes Service 名稱連到叢集 A：
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: nginx-mirror
+  annotations:
+    tailscale.com/tailnet-fqdn: "nginx.<你的 tailnet>.ts.net"
+    tailscale.com/proxy-group: "egress-proxies"
+spec:
+  type: ExternalName
+  externalName: placeholder
+  ports:
+    - port: 80
+      protocol: TCP
+      name: http
+```
+
+egress 的欄位說明、`acceptRoutes` 與 HA 見 [Egress 子頁](/platforms/kubernetes-operator/egress/)。mirror 只是在 B 內拿到一個「連到 A」的 Service 名稱，不是兩邊服務自動同步。
+
+## 搭 ArgoCD 管理多叢集
+
+官方有 [ArgoCD 多叢集 solution 頁](https://tailscale.com/docs/solutions/manage-multi-cluster-kubernetes-deployments-argocd)，用 operator 把多叢集的 GitOps 通道整個收進 tailnet。流程：
+
+1. **每個叢集**裝 operator 並開 API server proxy，`operatorConfig.hostname` 每叢集唯一（例如 `cluster1-k8s-operator`），`apiServerProxyConfig.mode=true`（細節見 [API server proxy](/platforms/kubernetes-operator/api-server-proxy/)）。
+2. grants 讓 ArgoCD 叢集（`tag:k8s`）能用各叢集的 proxy：`tailscale.com/cap/kubernetes` 的 `impersonate.groups: ["system:masters"]`。官方範例直接給 `system:masters`（完整管理權限），官方範例的 `src` 其實有兩個：`tag:k8s`（ArgoCD 叢集）和 `autogroup:admin`（Tailscale Admin 使用者也能直連各叢集的 proxy），照抄就等於一併放行 admin 以 `system:masters` 身分連 API server。生產環境請按需收斂 `src` 與權限（impersonation 與最小權限的寫法見 [API server proxy](/platforms/kubernetes-operator/api-server-proxy/)）。
+3. **控制叢集**（跑 ArgoCD 的那個）建 [DNSConfig](/platforms/kubernetes-operator/egress/) 讓 Pod 能解析各叢集的 `.ts.net` 名稱：建資源、把 CoreDNS 的 `ts.net` stub domain 指到 nameserver 的 IP。注意官方 ArgoCD 頁的範例寫 `-o jsonpath='{.status.nameserverStatus.ip}'`，與 v1.104.7 原始碼不符——`api.md` 的 `DNSConfigStatus` 欄位是 `nameserver`，實際要用 `{.status.nameserver.ip}`（以原始碼為準）。
+4. 建 egress Service 指向各遠端叢集的 operator hostname（`tailscale.com/tailnet-fqdn: cluster1-k8s-operator.<tailnet>.ts.net`，443）。
+5. 本機 `tailscale configure kubeconfig <各叢集 hostname>` 產生 kubeconfig，再 `argocd cluster add <hostname> --grpc-web` 把遠端叢集註冊進 ArgoCD。
+
+這樣 ArgoCD 經 tailnet 管理多個叢集的 API server，不用 VPN、也不用把 API server 開到公網。
+
+## 常見問題
+
+- **個人方案能做多叢集嗎？** 可以共用名稱＋主備容錯（active-passive 是所有方案預設）；依地理位置就近選路要 Premium／Enterprise 的 regional routing，或 beta 的 MagicRoute。
+- **兩個叢集的 `tls.hosts` 要一樣嗎？** 要。名稱一樣才會註冊成同一個 Tailscale Service 的後端。
+- **`hostnamePrefix` 呢？** 每個叢集要不同（例如 `eu-west`、`us-east`），用來在 tailnet 裡區分兩邊的代理節點。
+- **憑證怎麼處理？** 測試用 staging（`useLetsEncryptStagingEnvironment`）；同名憑證跨叢集各簽一張會計入每週 5 張重複憑證額度。
+- **叢集 B 的 Pod 怎麼連叢集 A 的服務？** 用 egress 的 ExternalName Service 指向 A 的 MagicDNS 名稱（service mirroring）。
+- **怎麼確認兩邊都註冊了？** Admin console 的 Services 頁，兩個叢集的 proxy pods 都應列為該 Service 的 backends。
+
+## 參考資料
+
+- [Configure multi-cluster ingress with regional routing（官方文件）](https://tailscale.com/docs/kubernetes-operator/ingress/multi-cluster)
+- [Connect services across clusters（官方文件）](https://tailscale.com/docs/kubernetes-operator/ingress/multi-cluster-service-mirroring)
+- [Manage multi-cluster Kubernetes deployments with ArgoCD（官方文件）](https://tailscale.com/docs/solutions/manage-multi-cluster-kubernetes-deployments-argocd)
+- [Route selection（官方文件）](https://tailscale.com/docs/features/route-selection)
+- [Tailscale 原始碼 `k8s-operator/api.md`（v1.104.7）](https://github.com/tailscale/tailscale/blob/v1.104.7/k8s-operator/api.md)
+- [Tailscale Services](/features/tailscale-services/)
+- [MagicRoute](/features/magicroute/)
+- [方案比較](/getting-started/plans/)
+- [Kubernetes operator Ingress](/platforms/kubernetes-operator/ingress/)
+- [Kubernetes operator Egress](/platforms/kubernetes-operator/egress/)
+- [Kubernetes API server proxy](/platforms/kubernetes-operator/api-server-proxy/)

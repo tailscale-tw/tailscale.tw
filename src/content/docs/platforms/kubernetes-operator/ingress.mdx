@@ -221,6 +221,7 @@ HA 模式有一個重要差異：存取控制的對象不再是代理節點，�
 - **憑證額度是多少？** 每個 tailnet 每週 50 個新主機名稱、5 個跨叢集重複憑證。撞上限不影響既有憑證，新的簽發會失敗到窗口重置。
 - **撞額度了怎麼辦？** 測試用 staging 環境（`ProxyClass` 的 `useLetsEncryptStagingEnvironment`）；大型部署分批上線；真的不夠就向 Let's Encrypt 申請調整額度。
 - **正式環境要用 ProxyGroup 嗎？** 官方建議用。HA 模式的存取控制對象是 Tailscale Service（`svc:` 名稱或 `tailscale.com/tags` 的 tag），不是代理節點的 `tag:k8s`。
+- **多個叢集共用同一個服務名稱？** 各叢集用相同的 `tls.hosts` 與各自的 ProxyGroup，就會註冊成同一個 Tailscale Service 的後端（就近選路需 Premium／Enterprise），見 [多叢集](/platforms/kubernetes-operator/multi-cluster/)。
 - **想反過來讓叢集內的 Pod 連到 tailnet 上的裝置？** 那是 egress 的方向，見 [Egress](/platforms/kubernetes-operator/egress/)。
 
 ## 參考資料

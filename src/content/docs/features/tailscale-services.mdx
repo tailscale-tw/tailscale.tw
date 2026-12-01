@@ -214,7 +214,7 @@ Kubernetes 上不用自己管 host：Tailscale operator 的 ProxyGroup 就是把
 - **L3 端點只在 Linux**。
 - **設定檔不支援 `text:` 或 `file:` 目的地**，這兩種只能用 CLI。
 - **多網卡 + 遠端目的地的邊角問題**：host 有多個網路介面、又把端點指到遠端資源時，特定組合下可能連不上（例如 Linux 沒開 `SO_MARK`、或 macOS 的 Mac App Store／Standalone 版）。官方建議的繞法：macOS 改用開源 macOS 版（預設就是 userspace-networking），Linux 則把 `tailscaled` 跑成 userspace-networking 模式。
-- Service host 一定要是 tag 身分；從 Kubernetes 叢集內部「連出去」到 Service，需要 [Kubernetes Operator](/platforms/kubernetes-operator/) 的 egress proxy（GA 起支援）。
+- Service host 一定要是 tag 身分；從 Kubernetes 叢集內部「連出去」到 Service（例如跨叢集共用同一個 Service 名稱），用 Kubernetes operator 的 egress 代理即可，完整做法見〈[多叢集](/platforms/kubernetes-operator/multi-cluster/)〉。
 
 ## 常見問題
 
