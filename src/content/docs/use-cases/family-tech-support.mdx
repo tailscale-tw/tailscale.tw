@@ -1,6 +1,6 @@
 ---
 title: 幫家人長輩做遠端技術支援：邀請加入還是分享裝置
-description: 用 Tailscale 幫家人遠端修電腦：說明邀請加入 tailnet 與裝置分享的取捨、讓長輩只做最少步驟的安裝流程、金鑰到期的坑，以及 Windows、macOS、Linux 與手機各自的限制
+description: 用 Tailscale 幫家人遠端修電腦：邀請加入 tailnet 與裝置分享的取捨、讓長輩少做步驟的安裝流程、金鑰到期的坑，以及各平台與手機的限制
 sidebar:
   order: 7.7
   label: 家人遠端技術支援
@@ -67,6 +67,7 @@ Windows 版 Tailscale 預設跑在使用者登入工作階段，登出或重開�
 - `group:family` 是你定義的家人群組，成員要寫完整的登入帳號。
 - 埠只留你實際使用的協定：RustDesk 是 `21118`、RDP 是 `3389`、macOS 螢幕共享（VNC）是 `5900`、SSH 是 `22`。用不到的拿掉。
 - 這裡**沒有**家人到你的規則，所以家人的裝置無法主動連到你的電腦。
+- 如果要用 Tailscale SSH（而不是一般 OpenSSH）連家人的 Linux 電腦，除了這裡的 `tcp:22`，還要在 policy 的 `ssh` 區段另加規則；預設的 `ssh` 規則只允許連自己的裝置，且 `ssh` 的 `dst` 要寫使用者帳號或 tag，不能寫 `group:`，見 [Tailscale SSH](/features/tailscale-ssh/)。
 - 規則寫法、拿掉預設全開規則與用 `tests` 驗證，見〈[ACL 與 Grants 入門](/admin/acl-grants/)〉。
 
 如果家人也想用你的 NAS（例如看照片），另外加一條 `src` 為 `group:family`、`dst` 為那台 NAS 且只開需要的埠的規則，不要放寬到整個 tailnet。
