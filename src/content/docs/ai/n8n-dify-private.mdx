@@ -1,6 +1,6 @@
 ---
 title: n8n／Dify 自動化流程只留在 tailnet：Serve、webhook 與最小權限
-description: 自架 n8n 或 Dify 不必開公開埠：自架 n8n、Dify 用 Serve 只開給 tailnet，webhook 另開 Funnel 連接埠，再用 tag 與 grants 限制它能碰的 LLM 與內部 API
+description: 自架 n8n 或 Dify 不必開公開埠：用 Serve 只開給 tailnet，webhook 另開 Funnel 連接埠，再用 tag 與 grants 限制它能碰的 LLM 與內部 API
 sidebar:
   order: 15
   label: n8n／Dify 私有化
@@ -67,7 +67,7 @@ ports:
   - "${EXPOSE_NGINX_SSL_PORT:-443}:${NGINX_SSL_PORT:-443}"
 ```
 
-這個寫法預設綁在 `0.0.0.0`，而 `EXPOSE_NGINX_PORT` 只能改連接埠、不能改綁定位址。要綁 loopback，建議不要改官方的 compose 檔，改用 Compose 的 override 檔（需要較新的 Docker Compose；官方 `.env.example` 註明 Compose v2.35.0 以上）：
+這個寫法預設綁在 `0.0.0.0`，而 `EXPOSE_NGINX_PORT` 只能改連接埠、不能改綁定位址。要綁 loopback，建議不要改官方的 compose 檔，改用 Compose 的 override 檔（`!override` 是較新 Compose 才支援的標籤，Docker 官方 merge 文件有說明；Dify 的 `.env.example` 本身也要求 Compose v2.35.0 以上，照官方要求升級就涵蓋了）：
 
 ```yaml
 # docker-compose.override.yaml，放在 docker/ 目錄
@@ -80,7 +80,7 @@ services:
       - "127.0.0.1:5003:5003"
 ```
 
-`plugin_daemon` 是 Dify 預設就會啟動的外掛服務，官方 compose 把它的遠端除錯埠 5003 發佈到 `0.0.0.0`，一樣要收回 loopback（不需要遠端外掛除錯的話，可改寫成 `ports: !override []` 完全不發佈）。向量資料庫等選用服務只有啟用對應 profile 時才會發佈埠，用 `COMPOSE_PROFILES` 選了哪些，就要逐一檢查。
+`plugin_daemon` 是 Dify 預設就會啟動的外掛服務，官方 compose 把它的遠端除錯埠 5003 發佈到 `0.0.0.0`，一樣要收回 loopback（不需要遠端外掛除錯的話，可改寫成 `ports: !reset []` 完全不發佈，這是 Docker 官方 merge 文件移除既有宣告的寫法）。向量資料庫等選用服務只有啟用對應 profile 時才會發佈埠，用 `COMPOSE_PROFILES` 選了哪些，就要逐一檢查。
 
 再讓 Serve 轉到這個埠：
 
@@ -125,7 +125,7 @@ tailscale serve --bg http://127.0.0.1:5678
 tailscale funnel --bg --https=8443 --set-path=/webhook http://127.0.0.1:5678/webhook
 ```
 
-這樣 `https://n8n.tailxxxxx.ts.net:8443/webhook/<id>` 能從公網打進 n8n，`https://…:8443/` 其他路徑（包含編輯器、`/webhook-test`、`/rest`）都找不到處理器。n8n 的測試用網址 `/webhook-test/…` 只在你按下「Listen for test event」時才有作用，也沒有被公開。
+這樣 `https://n8n.tailxxxxx.ts.net:8443/webhook/<id>` 能從公網打進 n8n，`https://…:8443/` 其他路徑（包含編輯器、`/webhook-test`、`/rest`）都找不到處理器。n8n 的測試用網址 `/webhook-test/…` 只在你按下「Listen for test event」時才有作用，也沒有被公開。同理，Wait 節點的恢復網址（`/webhook-waiting/`）與 Form Trigger 的 `/form/` 也不在這個連接埠上；要讓外部使用者填表單或按核准連結，得另外再掛對應路徑，並自行評估風險。
 
 注意事項：
 
@@ -184,6 +184,7 @@ n8n／Dify 的價值就是「能呼叫很多東西」，所以它自己就是最
 - **可以只對 `/webhook` 路徑開 Funnel 嗎？** Funnel 是以「主機名稱:連接埠」為單位開關，不能只開某個路徑。做法是用獨立連接埠（例如 8443）只掛 webhook 路徑，其他路徑在該埠上就沒有處理器。
 - **為什麼要設 `N8N_PROXY_HOPS=1`？** 因為 n8n 前面有 Serve 這層 reverse proxy，要告訴 n8n 信任一層代理帶來的 `X-Forwarded-*` 標頭，才能得到正確的來源與協定；這是 n8n 官方 reverse proxy 文件的要求。
 - **Dify 改完網址設定之後，還要重建容器嗎？** 要重新啟動套用新環境變數的服務（`docker compose up -d`）。細節以 Dify 官方文件為準。
+- **n8n 能連 Open WebUI 嗎？** 要注意：tagged 裝置的請求不會帶 `Tailscale-User-*` 身分標頭，所以若 Open WebUI 用信任標頭 SSO，n8n 登不進去。workflow 建議直接呼叫 Ollama 的 API，或改用 Open WebUI 的 API key。
 - **能用 Serve 的身分標頭取代 n8n／Dify 的登入嗎？** 不建議。作者沒有查到 n8n 或 Dify 官方有「信任 Tailscale 標頭」的單一登入模式，後端若自己去信任標頭，就必須確保只聽 localhost。觀念見 [Serve 的身分標頭](/features/serve-identity-headers/)。
 
 ## 參考資料

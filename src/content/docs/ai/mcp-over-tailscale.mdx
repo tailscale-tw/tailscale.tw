@@ -191,6 +191,8 @@ MCP 的 OAuth 流程要求用戶端帶 **resource indicator**（RFC 8707），�
 
 無論選哪一種，骨架都一樣：MCP server 綁 loopback → Serve 只開 tailnet → 應用層再補驗證。bearer token 是把事情做小的選擇，tsidp 是往標準 OAuth 走的選擇，但後者還掛著「實驗性」的牌子，要放進正式環境前先評估那份 breaking changes 的風險。
 
+要讓 n8n、Dify 的工作流程呼叫這類 MCP server，一樣用 tag 與 grants 限制來源，見 [n8n／Dify 自動化流程只留在 tailnet](/ai/n8n-dify-private/)。
+
 ## 參考資料
 
 - [MCP 規格：Transports（streamable HTTP，2025-11-25）](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
