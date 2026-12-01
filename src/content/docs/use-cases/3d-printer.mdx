@@ -86,6 +86,8 @@ OctoPrint 預設 `accessControl.autologinLocal` 是 `false`，`localNetworks` �
 
 ## 鏡頭畫面
 
+> 如果鏡頭是獨立的 IP cam、不是接在列印機主機上，做法見 [Frigate NVR 與 IP cam](/use-cases/frigate-cameras/)。
+
 Mainsail 生態的鏡頭由 Crowsnest 提供。它的預設設定檔（`crowsnest.conf`）有幾個和本文相關的事實：
 
 - 預設後端是 `ustreamer`，MJPG 串流，範例解析度 640x480、15 fps；解析度（`resolution`）與幀率（`max_fps`）都可調。
