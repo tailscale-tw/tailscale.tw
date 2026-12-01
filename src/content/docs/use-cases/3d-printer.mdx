@@ -1,12 +1,12 @@
 ---
 title: 3D 列印機遠端監看：Klipper／Mainsail／OctoPrint 只開給 tailnet
-description: 把 Mainsail、Fluidd、OctoPrint 與鏡頭畫面用 Tailscale Serve 只開給 tailnet，不要公開到網際網路；說明 Moonraker 信任名單的坑、鏡頭頻寬與用 grants 限制誰能連
+description: 把 Mainsail、Fluidd、OctoPrint 與鏡頭畫面用 Serve 只開給 tailnet，不公開到網際網路；說明 Moonraker 信任名單的坑、鏡頭頻寬與用 grants 限制誰能連
 sidebar:
   order: 7
   label: 3D 列印機遠端監看
 ---
 
-在外面想看家裡的 3D 列印機進度，最安全的做法是：讓控制主機（多半是 Raspberry Pi）加入 tailnet，用 [Tailscale Serve](/features/serve/) 把 Mainsail、Fluidd 或 OctoPrint 的網頁介面發成 tailnet 內的 HTTPS，**不要用 Funnel 公開、也不要在路由器上做連接埠轉發**。鏡頭畫面通常和網頁介面走同一個連接埠，不必另外開。真正要小心的是「信任名單」：Moonraker 預設信任來自 `127.0.0.0/8` 的連線，而 Serve 轉進來的請求正好是從 localhost 來的。
+在外面想看家裡的 3D 列印機進度，最安全的做法是：讓控制主機（多半是 Raspberry Pi）加入 tailnet，用 [Tailscale Serve](/features/serve/) 把 Mainsail、Fluidd 或 OctoPrint 的網頁介面發成 tailnet 內的 HTTPS，**不要用 Funnel 公開、也不要在路由器上做連接埠轉發**。鏡頭畫面通常和網頁介面走同一個連接埠，不必另外開。真正要小心的是「信任名單」：KIAUH 產生的 Moonraker 設定預設信任來自 `127.0.0.0/8` 與私有網段的連線，而 Serve 轉進來的請求正好是從 localhost 來的。
 
 > 本文依 2026 年 12 月的官方文件與原始碼整理，以 Tailscale v1.104 為準；第三方版本為 Mainsail v2.19.0、Fluidd v1.38.1、OctoPrint 2.0.2、Crowsnest v5.0.12，Moonraker 依官方文件的 master 分支。**作者沒有在實機印表機上跑完整套流程**，鏡頭頻寬沒有實測數字，只給出量測方法；設定請以你自己的版本為準。
 
@@ -28,7 +28,7 @@ sudo tailscale up --advertise-tags=tag:printer
 
 ## 用 Serve 發 HTTPS
 
-MainsailOS 與 KIAUH 安裝的環境，一般是 nginx 在 80 埠提供 Mainsail／Fluidd 網頁，再把 API 與鏡頭轉給 Moonraker（7125）與 Crowsnest。先確認哪個連接埠是網頁入口：
+用 KIAUH 安裝的環境（MainsailOS 的配置作者未逐一核對），一般是 nginx 在 80 埠提供 Mainsail／Fluidd 網頁，再把 API 與鏡頭轉給 Moonraker（7125）與 Crowsnest。先確認哪個連接埠是網頁入口：
 
 ```sh
 sudo ss -ltnp | grep -E 'nginx|haproxy|octoprint|moonraker'
@@ -45,7 +45,7 @@ tailscale serve status
 
 ## 最大的坑：Serve 進來的請求「看起來」是 localhost
 
-Serve 是在本機接下 HTTPS，再以 `127.0.0.1` 轉給後端，所以後端看到的來源位址是 `127.0.0.1`，而不是你手機的 Tailscale IP（Serve 會在 `X-Forwarded-For` 帶原始來源位址，但這些印表機軟體是否看這個標頭，要自己確認）。這在兩個地方會咬到你：
+Serve 是在本機接下 HTTPS，再以 `127.0.0.1` 轉給後端，所以後端看到的來源位址是 `127.0.0.1`，而不是你手機的 Tailscale IP（Serve 會在 `X-Forwarded-For` 帶原始來源位址，各軟體採不同的方式處理，下面分開說明）。這在兩個地方會咬到你：
 
 ### Moonraker 的 `trusted_clients`
 
@@ -82,7 +82,7 @@ force_logins: True
 
 ### OctoPrint 的自動登入
 
-OctoPrint 預設 `accessControl.autologinLocal` 是 `false`，`localNetworks` 預設是 `127.0.0.0/8` 與 `::1/128`。如果你曾經為了方便，開了「區網自動登入」，要檢查 `localNetworks` 有沒有包含 loopback：有的話，經 Serve 進來的人會**自動以該帳號登入**。OctoPrint 官方對這個功能的警告是「不確定整個區域網路都可信，就不要開」。想透過 tailnet 使用，最簡單的做法是關掉自動登入，老實登入。
+OctoPrint 預設 `accessControl.autologinLocal` 是 `false`，`localNetworks` 預設是 `127.0.0.0/8` 與 `::1/128`。如果你曾經為了方便，開了「區網自動登入」，要檢查 `localNetworks`。OctoPrint 官方文件載明，它會優先看 `X-Forwarded-For` 標頭判斷客戶端位址，所以 Serve 直接轉給 OctoPrint 時，它看到的是你的 `100.x.y.z`，不會命中預設的 loopback 範圍；但若 `localNetworks` 被你加入 `100.64.0.0/10`，或中間有別層代理（例如 OctoPi 的 HAProxy）覆寫或剝除了標頭，就可能讓經 Serve 進來的人**自動以該帳號登入**，行為取決於你的代理設定，作者沒有實測。OctoPrint 官方對這個功能的警告是「不確定整個區域網路都可信，就不要開」。想透過 tailnet 使用，最簡單的做法是維持 `autologinLocal: false`，老實登入。
 
 ## 鏡頭畫面
 
