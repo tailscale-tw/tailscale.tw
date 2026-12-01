@@ -1,0 +1,131 @@
+---
+title: Frigate NVR 與 IP cam：透過 subnet router 看家
+description: 攝影機裝不了 Tailscale，就用 subnet router 看家裡的 Frigate：只放行 8971 認證埠與 RTSP，不開 5000，另說明 WebRTC 設定
+sidebar:
+  order: 7.5
+  label: Frigate 與 IP cam
+---
+
+大多數 IP cam 裝不了 Tailscale，所以要在外面看家裡的 Frigate（開源的 NVR，網路攝影機錄影與物件偵測系統），做法是在家裡放一台 [subnet router](/features/subnet-router/)，把攝影機所在的網段分享進 tailnet，再用 [grants](/admin/acl-grants/) 只放行 **Frigate 主機的 `8971` 埠**（要看 RTSP 就再加 `8554`），攝影機本身不開放給任何人。想要最簡單的做法，也可以直接在 Frigate 主機上裝 Tailscale，不需要 subnet router。
+
+> 本文依 2026 年 12 月的 Frigate 官方文件（v0.18.3）與 Tailscale 官方文件、原始碼整理，以 Tailscale v1.104 為準。**作者沒有在實機攝影機與 Frigate 上跑完整套流程**，影像頻寬沒有實測數字，只給出量測方法；設定請以你自己的版本為準。
+
+## 先想清楚：要不要用 subnet router
+
+| 做法                            | 適用情境                                            | 注意                                         |
+| ------------------------------- | --------------------------------------------------- | -------------------------------------------- |
+| 在 Frigate 主機直接裝 Tailscale | 只想看 Frigate 的網頁介面                           | 最簡單；攝影機完全不進 tailnet               |
+| 家裡放一台 subnet router        | 想在外面直接連攝影機的 RTSP、或有多台設備要一起進來 | 要管好 grants，否則整個網段都被打開          |
+| 在每台攝影機上裝 Tailscale      | 少數支援的裝置                                      | 多數攝影機做不到，也不建議在攝影機韌體上亂裝 |
+
+如果你只是要看 Frigate 的畫面，**在 Frigate 主機直接裝 Tailscale 就夠了**（Docker 的話見 [Docker sidecar](/use-cases/docker-sidecar/)）。subnet router 適合「網段裡還有別的東西也想一起連」，或 Frigate 主機本身不方便裝 Tailscale 的情境。本文以 subnet router 為主；兩種做法的 grants 觀念相同。
+
+## 第一步：架好 subnet router
+
+在家裡網段內的一台常開 Linux 主機（例如 Raspberry Pi，見 [Raspberry Pi 當 subnet router](/use-cases/subnet-router-raspberry-pi/)）設定：
+
+```sh
+sudo tailscale up --advertise-routes=192.168.10.0/24 --advertise-tags=tag:cam-router
+```
+
+把 `192.168.10.0/24` 換成攝影機與 Frigate 所在的網段，再到管理後台核准路由（或用 `autoApprovers`）。完整步驟與 IP forwarding 設定見 [Subnet Router](/features/subnet-router/)。
+
+**建議把攝影機放在獨立的 VLAN 或網段**，只分享那個網段，而不是整個家用網路。這樣 subnet router 即使被入侵，能碰到的也只有攝影機那一段。
+
+SNAT 的影響：預設下，攝影機與 Frigate 看到的連線來源是 subnet router 的位址，不是你手機的 Tailscale 位址。攝影機通常無所謂；要在 Frigate 的記錄或限流中看到真實來源，才需要照 Subnet Router 一文關閉 SNAT 並補回程路由。
+
+## 第二步：只連 Frigate 的認證埠
+
+Frigate 官方文件把網頁介面分成兩個埠：
+
+| 埠     | 說明                                                                                                         |
+| ------ | ------------------------------------------------------------------------------------------------------------ |
+| `8971` | **需要認證**的 UI 與 API，官方建議 reverse proxy 用這個埠                                                    |
+| `5000` | 內部**不需認證**的 UI 與 API，官方註明「對這個埠的存取應該受到限制」，給 Docker 網路內不支援認證的整合服務用 |
+
+這兩個埠對 grants 的意義非常大：
+
+- **用 `8971`**，Frigate 會要求登入（首次啟動會在記錄檔印出 admin 帳號與密碼，請登入後立刻改密碼；官方要求密碼至少 12 個字元）。
+- **不要讓 `5000` 進入 grants**。官方文件說明走 `5000` 的請求一律被當成匿名，且角色被強制提升為 admin，也就是**完全沒有驗證的管理權限**。如果你的 Frigate 是用 Docker 部署，也請確認沒有把 `5000` 發佈到不該發佈的位址。
+
+Frigate 預設在 8971 埠用自簽憑證提供 HTTPS，所以瀏覽器會警告憑證不受信任。你可以：
+
+- 直接信任自簽憑證（只有你自己用的話）。
+- 把 Frigate 的 TLS 關掉，改由 Tailscale 的 [Serve](/features/serve/) 在主機上提供有效的 HTTPS（前提是 Frigate 主機自己加入 tailnet）。
+
+## 第三步：用 grants 只放行 Frigate
+
+```json
+"tagOwners": {
+  "tag:cam-router": ["autogroup:admin"],
+},
+"grants": [
+  // 只有管理員能經 subnet router 連到 Frigate 的認證埠（和選用的 RTSP restream）
+  {
+    "src": ["autogroup:admin"],
+    "dst": ["192.168.10.20"],
+    "ip": ["tcp:8971", "tcp:8554"],
+  },
+],
+```
+
+- `192.168.10.20` 換成 Frigate 主機的區網位址。`dst` 放主機或網段，`ip` 放埠與協定；規則寫法見 [Subnet Router 的存取規則](/features/subnet-router/#存取規則acl--grants)。
+- 規則裡**沒有**攝影機的位址，也沒有 `5000`，所以從 tailnet 看不到攝影機，也進不了不需認證的 API。
+- 只用 `8971` 看網頁的話，`8554` 可以不開。要開 RTSP restream 時再加，下面有說明。
+- 如果要分享給家人，另外加一條 `src` 為他們帳號的規則；Frigate 本身有 `viewer` 與自訂角色，可以限制他們只看特定攝影機（官方 Authentication 文件）。
+- 確認 policy 裡沒有預設的 `*` 到 `*` 全開規則，否則這些限制形同虛設。
+
+## RTSP restream：要在外面用 VLC 或別的 NVR 看
+
+Frigate 內建 go2rtc，可以把攝影機畫面再轉成一條 RTSP：`rtsp://<frigate主機>:8554/<攝影機名稱>`（官方 Restream 文件）。好處是**攝影機只被 Frigate 連一次**，其他地方都連 Frigate 的 restream，不必讓多個程式去連攝影機本體。
+
+如果要開放 8554，官方建議替 restream 設帳號密碼：
+
+```yaml
+go2rtc:
+  rtsp:
+    username: "admin"
+    password: "pass"
+```
+
+（範例中的帳號密碼請換成你自己的強密碼；官方註明這個設定不適用於 localhost，對本機請求不需要憑證。）搭配上面 grants 的 `tcp:8554`，就只有你能連。**不要把攝影機自己的 554 埠放進 grants**：攝影機韌體的認證品質通常比 Frigate 差。
+
+## WebRTC：經 Tailscale 看即時畫面要多一個設定
+
+Frigate 的即時畫面在有設定 go2rtc 時預設用 MSE（未設定則是 jsmpeg），MSE 與 HLS 不需要額外網路設定。如果用到 WebRTC（例如雙向語音，或 MSE 失敗時 Frigate 會嘗試 WebRTC），它會在 `8555` 埠建立 TCP 或 UDP 連線，**官方文件明寫：經 Tailscale 存取時，Frigate 主機的 Tailscale IP 必須加進 WebRTC 候選位址（candidates）**，Tailscale 位址都在 `100.64.0.0/10` 內：
+
+```yaml
+go2rtc:
+  webrtc:
+    candidates:
+      - 192.168.10.20:8555
+      - 100.101.102.103:8555 # Frigate 主機的 Tailscale IP
+```
+
+這個設定的前提是 **Frigate 主機自己有 Tailscale 位址**。如果你只用 subnet router、Frigate 主機本身沒裝 Tailscale，就沒有 `100.x` 位址可填，WebRTC 的候選要走區網位址，是否能經 subnet router 成功連線，作者沒有驗證過。先用 MSE，真的需要 WebRTC 再另外處理。需要的話，同樣要在 grants 加 `8555`（TCP 與 UDP）。
+
+## 影像頻寬與直連、中繼
+
+作者沒有實測 Frigate 在 Tailscale 上的實際流量，所以不給憑空的數字。Frigate 官方文件說明預設的「智慧串流」在沒有偵測到活動時，畫面一分鐘才更新一次以節省頻寬，有動靜才切換成即時串流。想知道你的環境實際用掉多少：
+
+1. 在手機行動網路上開 Frigate 的即時畫面，用瀏覽器開發者工具或手機的流量統計量一段時間。
+2. 用 `tailscale status` 與 `tailscale ping <subnet router>` 確認這條路是直連（`direct`）還是繞中繼（`relay`）；中繼的延遲與頻寬都比直連差，影像容易卡。判斷與改善見 [直連與 DERP](/troubleshooting/direct-vs-derp/)，台灣常見的 CGNAT 與對稱 NAT 見 [台灣 ISP 與 NAT](/troubleshooting/taiwan-isp-nat/)。
+3. 家裡的**上傳頻寬**才是瓶頸：外面看影像，是從家裡上傳。家用寬頻多為非對稱，上傳常只有下載的一小部分。同時開多支攝影機的主串流會很快吃滿；Frigate 的 restream 可以替每台攝影機設定低解析度的子串流（官方 Restream 文件有範例），在外面看用子串流即可。
+
+## 常見問題
+
+- **一定要用 subnet router 嗎？** 不一定。只看 Frigate 網頁介面的話，在 Frigate 主機直接裝 Tailscale 就夠，攝影機也不必進 tailnet。subnet router 適合網段內還有其他設備要一起連的情境。
+- **可以直接把攝影機的 RTSP 埠開給 tailnet 嗎？** 技術上可以，但不建議。攝影機韌體的認證與更新品質通常不如 Frigate，讓所有人都連 Frigate 的 8971 與 8554，攝影機只被 Frigate 連線，風險小得多。
+- **為什麼不能用 Frigate 的 5000 埠？** 官方文件說明 5000 埠不需認證，所有請求都被當成匿名並提升為 admin 權限，只該在 Docker 內部網路給整合服務使用，不要放進 grants 或公開。
+- **Frigate 的 8971 憑證警告怎麼辦？** Frigate 預設在 8971 用自簽憑證。自己用就信任它；想要有效憑證，可以關掉 Frigate 的 TLS，讓 Frigate 主機以 [Tailscale Serve](/features/serve/) 提供 HTTPS。
+- **可以用 Funnel 公開 Frigate 嗎？** 不建議。公開後任何人都能打到登入頁，家裡的畫面只靠一組密碼保護，風險遠大於方便。
+- **為什麼畫面很卡？** 先確認是直連還是中繼（`tailscale status`），再確認家裡的上傳頻寬，最後改用子串流或降低解析度。
+
+## 參考資料
+
+- [Frigate：Authentication（官方）](https://docs.frigate.video/configuration/authentication)
+- [Frigate：Restream（官方）](https://docs.frigate.video/configuration/restream)
+- [Frigate：Live View（官方，含 WebRTC 與 Tailscale）](https://docs.frigate.video/configuration/live)
+- [Frigate：TLS（官方）](https://docs.frigate.video/configuration/tls)
+- [Subnet routers（Tailscale 官方）](https://tailscale.com/docs/features/subnet-routers)
+- [Grants（Tailscale 官方）](https://tailscale.com/docs/features/access-control/grants)
