@@ -46,7 +46,7 @@ tailscale serve 3000
 
 ### 做法二：讓服務改綁 Tailscale IP
 
-如果服務不是 HTTP（例如資料庫、遊戲伺服器），Serve 的 HTTPS 代理幫不上忙，可以讓服務直接綁在 tailnet 位址。先用 `tailscale ip -4` 查這台機器的 `100.x.y.z`，再把服務的 bind 設定改成那個位址。不同軟體的設定名稱不同，常見的是 `--bind`、`listen_addresses`（PostgreSQL）或 `bind-address`。
+純 TCP 服務（例如資料庫）其實也能維持綁 `127.0.0.1`，用 Serve 的 `--tcp` 或 `--tls-terminated-tcp` 轉發，見 [Tailscale Serve](/features/serve/)。Serve 處理不了的是 UDP（例如多數遊戲伺服器），或不適合走代理的情境，這時可以讓服務直接綁在 tailnet 位址。先用 `tailscale ip -4` 查這台機器的 `100.x.y.z`，再把服務的 bind 設定改成那個位址。不同軟體的設定名稱不同，常見的是 `--bind`、`listen_addresses`（PostgreSQL）或 `bind-address`。
 
 注意 Tailscale 必須先啟動、介面先出現，服務才綁得上這個位址。用 systemd 管理的話，記得讓服務排在 `tailscaled.service` 之後（`After=tailscaled.service`）。
 
@@ -65,7 +65,7 @@ tailscale serve 3000
 4. **移除公開規則。** 例如 `sudo ufw delete allow 22/tcp`，再用 `sudo ufw status numbered` 確認結果。
 5. **從外部確認真的關了。** 在不屬於 tailnet 的機器上對公網 IP 掃一次（例如 `nc -vz <公網 IP> 22`），應該連不上。
 
-[Tailscale SSH](/features/tailscale-ssh/) 也值得一併考慮：開啟後 SSH 的認證交給 Tailscale 的身分與 ACL，就不需要再管公開的 22 埠。
+[Tailscale SSH](/features/tailscale-ssh/) 也值得一併考慮：開啟後 SSH 的認證與存取控制交給 Tailscale 的身分與 ACL，公網的 22 埠（甚至 `sshd` 本身）就可以放心關掉。但開啟 Tailscale SSH 只會接管 Tailscale IP 上的 22 埠，**不會**自動關閉原本監聽公網的 `sshd`，公開規則仍要照下面的順序自己移除。
 
 ### 注意：`allow in on tailscale0` 等於信任整條隧道
 
@@ -106,9 +106,12 @@ docker run -p 127.0.0.1:8080:80 nginx
 
 ```bash
 sudo iptables -I DOCKER-USER -i eth0 ! -s 192.0.2.2 -j DROP
+sudo iptables -I DOCKER-USER -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 ```
 
-兩個容易出錯的地方：
+因為 `-I` 會把規則插到最前面，後執行的放行規則反而排在 `DROP` 之前。**少了 `ESTABLISHED,RELATED` 這條，容器主動發起的對外連線（DNS、套件更新、外部 API）從 `eth0` 回來的回應封包也會被丟掉**，容器就連不出去了。官方在同一段有特別提醒。
+
+另外兩個容易出錯的地方：
 
 - 封包到 `DOCKER-USER` 時已經過 DNAT，規則**只能比對容器內部的 IP 與埠**，不是你在 `-p` 寫的主機埠。要比對原始位址，得用 conntrack 擴充（如 `--ctorigdstport`），官方也提醒這可能影響效能。
 - IPv6 要另外用 `ip6tables` 寫一份，否則 IPv6 的路徑還是開著。
