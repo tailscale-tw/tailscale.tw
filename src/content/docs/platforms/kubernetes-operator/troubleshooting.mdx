@@ -1,0 +1,149 @@
+---
+title: Kubernetes operator 維運與疑難排解：metrics、debug、升級與已知限制
+description: 維運與排錯：operator／代理的 log、metrics 與 ServiceMonitor、debug endpoints、Helm 升級、已知限制，以及節點、憑證、tag 三類常見問題。
+sidebar:
+  order: 4.5
+  label: 維運與疑難排解
+---
+
+operator 出問題時，先看 operator 與代理 Pod 的 log，再照問題類型縮小範圍。這篇把維運面一次講完：metrics 與 debug endpoints 怎麼開、Helm 升級要注意什麼（含新版 chart 晚幾天上架的情形）、官方列出的已知限制，以及最常見的三種症狀——代理一直沒出現在 Machines、憑證簽不下來、tag 權限錯誤——的排查順序。
+
+> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。欄位、metrics 支援範圍與映像檔規則以 v1.104.7 的 `k8s-operator/api.md` 與 `cmd/k8s-operator/` 核對。範例以 k3s 叢集為對象（寫作時最新穩定版 v1.37.2+k3s1，Kubernetes v1.37）。
+
+## 第一步：看 log
+
+**operator 的 log**：開 debug 等級（Helm 用 `--set operatorConfig.logging=debug`，static manifest 設 `OPERATOR_LOGGING=debug`）：
+
+```bash
+kubectl logs deployment/operator --namespace tailscale
+```
+
+**代理 Pod 的 log 與事件**：代理 Pod 都跑在 `tailscale` namespace，名稱像 `ts-<service 名稱>-<隨機字串>`，可以用 parent resource 的 label 選出來。以 Ingress 為例（Service 用 `parent-resource-type=svc`、Connector 用 `connector`、ProxyGroup 用 `proxygroup`）：
+
+```bash
+pod_name=$(kubectl get pod \
+  --selector=tailscale.com/parent-resource-type=ingress,tailscale.com/parent-resource=<ingress 名稱>,tailscale.com/parent-resource-ns=<namespace> \
+  --namespace tailscale -ojsonpath='{.items[0].metadata.name}')
+kubectl logs ${pod_name} --namespace tailscale
+kubectl describe pod ${pod_name} --namespace tailscale
+```
+
+- StatefulSet 建出來之後，連線不通時先看代理 Pod 的 log，再看 operator 的 log。
+- 叢集內的工作負載連不到代理 Pod（例如 `tailscale` namespace 被 NetworkPolicy 擋住）時，問題通常不在 Tailscale——先確認叢集內的連通性。
+
+## Metrics 與 ServiceMonitor
+
+`ProxyClass` 開 `metrics.enable` 後，代理容器會在名為 `metrics` 的 port 上提供 `/metrics`，operator 也會替它在 `tailscale` namespace 建一個 metrics Service：
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: ProxyClass
+metadata:
+  name: prod
+spec:
+  metrics:
+    enable: true
+    serviceMonitor:
+      enable: true
+```
+
+`serviceMonitor.enable` 會順便建 Prometheus ServiceMonitor（**前提是叢集裝了 Prometheus operator 與它的 CRD**）。吃進 Prometheus 的 metrics 帶三個識別 label：`ts_proxy_type`（`ingress_service`／`ingress_resource`／`connector`／`proxygroup`）、`ts_proxy_parent_name`、`ts_proxy_parent_namespace`。
+
+兩個官方標示的限制（v1.104.7 `api.md` 的 Metrics 欄位註解）：
+
+- metrics 目前**不穩定**、可能以後不保證相容，官方建議只用於除錯。
+- **egress 代理不支援**；帶 `tailscale.com/experimental-forward-cluster-traffic-via-ingress` 註解的 Ingress 代理**也不支援**（那個註解本身也是實驗性的，用途見 [Egress 子頁](/platforms/kubernetes-operator/egress/)的 DNSConfig 一節）。
+
+## Debug endpoints
+
+開啟後在名為 `debug` 的 container port 上提供 Go `net/http/pprof` 的 `/debug/metrics` 與 `/debug/pprof/`。官方**不建議**在 production 使用（endpoints 不穩定、可能隨時改）：
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: ProxyClass
+metadata:
+  name: prod
+spec:
+  metrics:
+    enable: true
+  statefulSet:
+    pod:
+      tailscaleContainer:
+        debug:
+          enable: false
+```
+
+預設值規則有點繞：為了相容，`metrics.enable: true` 時 debug 預設**開**；`metrics.enable: false` 時 debug 預設關。**v1.82 起一律預設關**——官方警告：如果你靠 `/debug/metrics` 出圖，升級到 v1.82 前要先把上面的 `debug.enable` 明示為 `true`。
+
+## 升級
+
+- **流程**：`helm repo update` 後，用原本安裝時的 `--set-string` 值重跑 `helm upgrade --install tailscale-operator tailscale/tailscale-operator --namespace=tailscale --create-namespace --wait`（或用 `--reuse-values` 沿用既有值）。
+- **stable 與 unstable 是同一個 chart 的不同版本**，可以互相升級（repo 網址見 [群組首頁](/platforms/kubernetes-operator/)的安裝一節）。
+- **chart 會晚幾天上架**：官方文件註明，新 stable 版的 Helm chart 與容器映像會在 Tailscale release 後幾天才上架——升級到最新版後一時裝不到對應 chart 版本是正常的。
+- **釘代理映像**：代理預設用跟 operator 同版本的 `tailscale/tailscale` 映像。要用自己的鏡像（內網 registry、釘特定版本），在 ProxyClass 指定：
+
+  ```yaml
+  apiVersion: tailscale.com/v1alpha1
+  kind: ProxyClass
+  metadata:
+    name: pinned
+  spec:
+    statefulSet:
+      pod:
+        tailscaleContainer:
+          image: ghcr.io/tailscale/tailscale:v1.104.7
+          imagePullPolicy: IfNotPresent
+  ```
+
+  依 v1.104.7 `api.md`：`tailscale/tailscale` 系的代理可用官方映像或等效鏡像，這裡的值會**蓋過** chart 的 proxy image 值與 `PROXY_IMAGE` 環境變數；`kube-apiserver` 型 ProxyGroup 的代理要用 `tailscale/k8s-proxy`（或鏡像）——這個型別沒有其他預設來源，`image` 欄位是唯一指定方式。`imagePullPolicy` 預設 `Always`。
+
+## 已知限制（官方 limitations 頁）
+
+- **一般**：限制 privileged Pod 的平台（例如 GKE Autopilot）不列入官方支援，功能受限。
+- **Egress**：`tailscale.com/tailnet-ip` 只支援單一 IP，不支援網段；IPv6 的叢集要求見 [Egress 子頁](/platforms/kubernetes-operator/egress/)的 IPv6 一節。
+- **L7 Ingress**：只支援 `Prefix` path type（其他 type 一律照 prefix 規則路由）；只走 HTTPS＋Let's Encrypt 憑證（tailnet 要開 HTTPS 與 MagicDNS）；憑證在**第一次連線**時才簽發，首連可能慢或 timeout。
+- **L3 Ingress**：不能把 `tailscale.com/proxy-group` 註解加到**既有**的 standalone L3 Service（要建新的）；改 `tailscale.com/hostname` 註解不一定生效（要重建 Service）。
+- **Tag**：只在初次建立裝置時套用（改註解要重建 Service，Connector 的 tag 建立後不能改，見 [Workload identity 與多 tailnet](/platforms/kubernetes-operator/workload-identity/)）。
+
+## 常見症狀排查
+
+### 代理一直沒出現在 Machines
+
+下面的項目都出自官方 troubleshooting 頁的檢查清單，順序是本文依排查效率重排的（官方清單從 OAuth scopes 開始、operator log 放最後）：
+
+1. **operator log**（開 debug）有沒有授權錯誤。
+2. **OAuth client 的 scope**：`devices:core` 與 `auth_keys` 都要 write。
+3. **client 的 tag 權限**：後台確認 client 帶著你要用的 tag（例如 `tag:k8s-operator`）。
+4. **tagOwners**：operator 的 tag 要是代理 tag 的 owner。
+5. **換過 OAuth client 要重裝 operator**（用新憑證重跑安裝，換一把新 key）。
+
+### 憑證一直簽不下來
+
+1. tailnet 的 **HTTPS 有沒有開**（Ingress 與 API server proxy 都要）。
+2. 憑證是**惰性簽發**的：第一次連線才會開始申請，首連慢或 timeout 是已知限制，等它簽完再試。
+3. **Let's Encrypt 撞額度**：operator／代理 log 會出現 LE 的錯誤；測試用 staging、正式部署分批上線、共用 ACME 帳號——完整做法見 [Ingress 子頁](/platforms/kubernetes-operator/ingress/)的憑證額度段落。
+4. 刪 `tailscale-acme-accounts` Secret 卻一直卡 `Terminating`：是 `tailscale.com/acme-account-protection` finalizer 在保護共用帳號金鑰，備份後移除 finalizer 才會真的刪掉。
+
+### tag 權限錯誤
+
+同「沒出現在 Machines」的 tag 檢查；另外注意三個「改了沒生效」的來源：`tailscale.com/tags` 註解只在初次建立時套用（要重建 Service）、Connector 的 tag 建立後不能改、自訂 tag 都要 operator 是 owner。tag 規劃見 [Workload identity 與多 tailnet](/platforms/kubernetes-operator/workload-identity/)。
+
+## 常見問題
+
+- **第一步做什麼？** 開 debug log 看 operator（`kubectl logs deployment/operator -n tailscale`）與代理 Pod（用 parent-resource label 選）的 log。
+- **metrics 能用嗎？** 可以，但官方標示不穩定、建議僅除錯用；egress 代理與 `experimental-forward-cluster-traffic-via-ingress` 的 Ingress 代理不支援。
+- **debug endpoints 預設是開的嗎？** v1.82 起一律預設關；舊版在 `metrics.enable: true` 時預設開。生產環境不要開。
+- **升級到新版為什麼裝不到新 chart？** 正常。新 stable 版的 chart 與映像會在 release 後幾天上架。
+- **想用內網 registry 的代理映像？** ProxyClass 的 `statefulSet.pod.tailscaleContainer.image`；kube-apiserver 型要用 `tailscale/k8s-proxy` 系。
+- **憑證首連一直 timeout？** 憑證惰性簽發是已知限制；確認 tailnet 開了 HTTPS、沒撞 LE 額度。
+
+## 參考資料
+
+- [Troubleshooting the Tailscale Kubernetes Operator（官方文件）](https://tailscale.com/docs/kubernetes-operator/reference/troubleshooting)
+- [Expose Operator metrics（官方文件）](https://tailscale.com/docs/kubernetes-operator/manage-and-configure/expose-metrics)
+- [Enable Operator debug endpoints（官方文件）](https://tailscale.com/docs/kubernetes-operator/manage-and-configure/enable-debug-endpoints)
+- [Limitations for the Tailscale Kubernetes Operator（官方文件）](https://tailscale.com/docs/kubernetes-operator/reference/limitations)
+- [Tailscale 原始碼 `k8s-operator/api.md`（v1.104.7）](https://github.com/tailscale/tailscale/blob/v1.104.7/k8s-operator/api.md)
+- [群組首頁](/platforms/kubernetes-operator/)
+- [Ingress](/platforms/kubernetes-operator/ingress/)
+- [Egress](/platforms/kubernetes-operator/egress/)
