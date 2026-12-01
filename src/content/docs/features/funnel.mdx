@@ -34,7 +34,7 @@ sidebar:
    ],
    ```
 
-   想收緊的話，把 `target` 換成特定使用者、群組或 tag（例如 `["tag:public-web"]`），只讓指定的裝置能對外公開。
+   想收緊的話，把 `target` 換成特定使用者、群組或 tag（例如 `["tag:public-web"]`），只讓指定的裝置能對外公開。Kubernetes operator 的 Ingress 用 Funnel 時也是同一招：替代理節點的 tag（例如 `tag:k8s`）加 `funnel` 屬性，見〈[Kubernetes operator Ingress](/platforms/kubernetes-operator/ingress/)〉。
 
 4. Linux 上 `tailscaled` 預設只接受 root 管理：看到 `Access denied` 就用 `sudo`，或先跑一次 `sudo tailscale set --operator=$USER`。
 5. macOS 三個版本都能用 Funnel **分享連接埠**；要分享**檔案或資料夾**，跟 Serve 一樣只有開源 `tailscaled` 版可以（App Store 版與 Standalone 版受沙盒限制，見 [macOS 上安裝 Tailscale 的三種方法](/platforms/macos-install/#功能差異比較表)）。
