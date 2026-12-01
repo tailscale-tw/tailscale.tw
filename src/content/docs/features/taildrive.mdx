@@ -46,7 +46,7 @@ Taildrive 在 Tailscale 用戶端裡內建一個 WebDAV 伺服器。只要 Tails
 
 - **臨時傳幾個檔案給自己** → [Taildrop](/features/taildrop/)。
 - **想要一個 tailnet 內共享、權限由 policy 統一管的資料夾** → Taildrive。
-- **已經有 Synology、TrueNAS 或 Samba 這類現成的 SMB 伺服器**，而且需要它既有的帳號、ACL、快照等機制 → 直接走 SMB，見 [Time Machine 走 SMB 備份到家裡的 NAS](/use-cases/time-machine-over-tailscale/) 與 [QuickConnect 與 Tailscale](/synology/quickconnect-vs-tailscale/) 裡的比較。
+- **已經有 Synology、TrueNAS 或 Samba 這類現成的 SMB 伺服器**，而且需要它既有的帳號、ACL、快照等機制 → 直接走 SMB，見 [Time Machine 走 SMB 備份到家裡的 NAS](/use-cases/time-machine-over-tailscale/) 與 [QuickConnect 與 Tailscale](/nas/synology/quickconnect-vs-tailscale/) 裡的比較。
 
 ## 開啟 Taildrive
 
@@ -228,4 +228,4 @@ defaults write /Users/$(whoami)/Library/Preferences/io.tailscale.ipn.macsys.plis
 - [Tailscale 原始碼：`tailscale drive` CLI 說明](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/drive.go)
 - [Taildrop：裝置間傳送檔案](/features/taildrop/)
 - [透過 Tailscale 在外面也能用 Time Machine 備份到家裡的 NAS](/use-cases/time-machine-over-tailscale/)
-- [QuickConnect 與 Tailscale：什麼時候用哪一個](/synology/quickconnect-vs-tailscale/)
+- [QuickConnect 與 Tailscale：什麼時候用哪一個](/nas/synology/quickconnect-vs-tailscale/)
