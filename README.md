@@ -18,7 +18,7 @@
 | 存取控制與管理 | [`/admin/`](https://tailscale.tw/admin/) | ACL 與 grants、tags 與 auth key、裝置安全、分享節點 |
 | AI 與 agent | [`/ai/`](https://tailscale.tw/ai/) | 把 agent 關進 tailnet、常開的 agent 主機、從手機接回 Claude Code |
 | PVE | [`/pve/`](https://tailscale.tw/pve/) | 在 LXC 中執行 Tailscale、自動更新 PVE 憑證 |
-| Synology | [`/nas/synology/`](https://tailscale.tw/nas/synology/) | 在 Synology 上安裝 Tailscale 憑證 |
+| NAS／儲存 | [`/nas/`](https://tailscale.tw/nas/) | Synology 憑證與 DSM 7 設定、QNAP／TrueNAS SCALE／Unraid 安裝 |
 | 各平台 | [`/platforms/`](https://tailscale.tw/platforms/) | macOS 安裝、Codex Cloud |
 | 應用情境 | [`/use-cases/`](https://tailscale.tw/use-cases/) | Pi-hole、NextDNS / Control D、Time Machine、搭配 Cloudflare 的內網 HTTPS |
 | 疑難排解 | [`/troubleshooting/`](https://tailscale.tw/troubleshooting/) | 常見問題、直連與 DERP、`netcheck` 與 `ping` |
