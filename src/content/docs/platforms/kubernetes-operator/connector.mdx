@@ -1,0 +1,89 @@
+---
+title: Kubernetes operator Connector：subnet router、exit node、app connector 與 4via6
+description: 用 Connector 在叢集內跑 subnet router、exit node 或 app connector：三種角色的設定、tags 與 replicas、autoApprovers 自動核准，以及並存與互斥的規則。
+sidebar:
+  order: 2
+  label: Connector
+---
+
+想在叢集裡跑一台 Tailscale 節點當 subnet router（把 Pod／Service CIDR 廣告給 tailnet）、exit node（讓 tailnet 裝置借用叢集的對外連線）或 app connector（固定 egress IP 連外部 SaaS），用 `Connector` 這個 CRD 最直接。subnet router 與 exit node 可以並存在同一個 Connector 上，app connector 與前兩者互斥。
+
+> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。範例以 k3s 叢集為對象。
+
+## Connector：subnet router、exit node 與 app connector
+
+`Connector` 是 cluster 層級的 CRD，讓 operator 在叢集內跑一個 subnet router、exit node 或 app connector。
+
+### 當 subnet router
+
+把叢集內的 Pod／Service CIDR（或任何從叢集可達的網段）廣告給 tailnet：
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: Connector
+metadata:
+  name: ts-pod-cidrs
+spec:
+  hostnamePrefix: ts-pod-cidrs
+  subnetRouter:
+    advertiseRoutes:
+      - "10.42.0.0/16"
+```
+
+欄位 `subnetRouter.advertiseRoutes` 是 CIDR 清單。建立後到 [Machines](https://console.tailscale.com/admin/machines) 核准路由（或見下方用 `autoApprovers` 自動核准）。subnet router 的概念見 [Subnet Router](/features/subnet-router/)。
+
+### 當 exit node
+
+同一個 CRD，改設 `exitNode: true` 即可。subnet router 和 exit node 可以並存在同一個 Connector 上（官方文件明言「A single Connector can act as both a subnet router and an exit node simultaneously」）。唯一的例外是 SNAT：若 subnet router 關掉 SNAT，官方建議不要把 exit node 放在同一台節點——兩者並存可能造成 upstream 封包被丟棄，應把這兩個角色分到不同節點（見 [Subnet Router 的 Disable SNAT 段落](https://tailscale.com/docs/features/subnet-routers#disable-snat)）。
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: Connector
+metadata:
+  name: exit-node
+spec:
+  exitNode: true
+  hostnamePrefix: exit-node
+  replicas: 2
+```
+
+exit node 的概念見 [Exit Node](/features/exit-node/)。
+
+### 當 app connector
+
+`appConnector` 讓這台裝置扮演 app connector，提供固定的 egress IP 來連線外部 SaaS。它和 `subnetRouter`、`exitNode` **互斥**，且網域與權限要另外在 Admin console 手動設定：
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: Connector
+metadata:
+  name: app-connector
+spec:
+  appConnector: {}
+```
+
+Connector 節點預設帶 `tag:k8s`，可用 `spec.tags` 覆寫；`replicas` 大於 1 時要用 `hostnamePrefix`（不能用 `hostname`）。若想讓 subnet route 或 exit node 自動核准，在 ACL 加：
+
+```json
+{
+  "autoApprovers": {
+    "routes": {
+      "10.42.0.0/16": ["tag:k8s"]
+    },
+    "exitNode": ["tag:k8s"]
+  }
+}
+```
+
+## 常見問題
+
+- **subnet router 和 exit node 能並存嗎？** 可以放在同一個 Connector；但 subnet router 關掉 SNAT 時，官方建議不要把 exit node 放同一台節點。
+- **app connector 能和其他角色並存嗎？** 不能。`appConnector` 與 `subnetRouter`、`exitNode` 互斥。
+- **replicas 大於 1 時要注意什麼？** 必須用 `hostnamePrefix`，不能用 `hostname`。
+
+## 參考資料
+
+- [Deploy exit nodes and subnet routers on Kubernetes（官方 KB）](https://tailscale.com/kb/1441/kubernetes-operator-connector)
+- [Connector（官方文件）](https://tailscale.com/docs/kubernetes-operator/connector)
+- [Subnet Router](/features/subnet-router/)
+- [Exit Node](/features/exit-node/)
