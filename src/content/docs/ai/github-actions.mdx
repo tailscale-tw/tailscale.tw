@@ -137,6 +137,8 @@ jobs:
 
 骨架都一樣：tag 身分 → ephemeral 節點 → grants 只開必要埠。真正的差別在憑證由誰背書，以及你有沒有那把要長期保管的 secret。不管選哪種，都記得把 grants 收緊、別照抄全開示範。
 
+如果想用 GitHub 管理的是 tailnet 的 policy file 本身（PR 審查、自動跑 tests、合併後套用），見〈[用 GitHub 管理 policy：gitops-acl-action](/admin/gitops-acl/)〉。
+
 ## 參考資料
 
 - [tailscale/github-action（官方 repo，action.yml 與 README）](https://github.com/tailscale/github-action)

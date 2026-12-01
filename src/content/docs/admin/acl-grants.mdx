@@ -240,6 +240,8 @@ Tailscale 有兩種寫法：舊的 **ACL**（`acls` 區段）與新的 **grants*
 2. 再改規則，存檔時讓 tests 幫你檢查。
 3. 改壞了可以到 Admin console 的 **Configuration logs** 頁面還原之前的版本。
 
+想讓每次修改都經過 PR 審查，並在合併前自動跑 tests，見〈[用 GitHub 管理 policy：gitops-acl-action](/admin/gitops-acl/)〉。
+
 ## 常見問題
 
 - **加了限制規則，結果什麼都沒變？** 多半是預設的 `*` 到 `*:*` 全開規則還在。規則是聯集，全開規則要拿掉，其他限制才有作用。

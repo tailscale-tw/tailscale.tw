@@ -123,6 +123,8 @@ tailscale up --client-id="${CLIENT_ID}" --audience="${AUDIENCE}" \
 
 兩種方式都要求 federated identity 有 `auth_keys` scope，`--advertise-tags` 要符合設定時的 tag。需要 token 的雲端平台要能公開存取（issuer 的 JWKS 要抓得到）。
 
+用 GitHub 管理 policy file 的完整做法（`policy_file` scope 與 workflow）見〈[用 GitHub 管理 policy：gitops-acl-action](/admin/gitops-acl/)〉。
+
 要一次看到 OAuth client 與 federation 兩種用法套進 CI 的完整 workflow 範例，見〈[GitHub Actions 進 tailnet：用 OAuth client 建 ephemeral runner](/ai/github-actions/)〉。
 
 ## 輪替與撤銷
