@@ -1,14 +1,14 @@
 ---
 title: Kubernetes operator Connector：subnet router、exit node、app connector 與 4via6
-description: 用 Connector 在叢集內跑 subnet router、exit node 或 app connector：三種角色的設定、tags 與 replicas、autoApprovers 自動核准，以及並存與互斥的規則。
+description: 用 Connector 跑 subnet router、exit node 或 app connector：k3s 的 CIDR 與 autoApprovers、4via6 路由、kubectl get connector 狀態判讀，以及並存規則。
 sidebar:
   order: 2
   label: Connector
 ---
 
-想在叢集裡跑一台 Tailscale 節點當 subnet router（把 Pod／Service CIDR 廣告給 tailnet）、exit node（讓 tailnet 裝置借用叢集的對外連線）或 app connector（固定 egress IP 連外部 SaaS），用 `Connector` 這個 CRD 最直接。subnet router 與 exit node 可以並存在同一個 Connector 上，app connector 與前兩者互斥。
+想在叢集裡跑一台 Tailscale 節點，把叢集網段廣告給 tailnet（subnet router）、讓 tailnet 裝置借用叢集的對外連線（exit node）、或用固定的 egress IP 連外部 SaaS（app connector），用 `Connector` 這個 CRD 最直接：建立後 operator 會部署一台帶 tag 身分的 Tailscale 節點。一個 Connector 可以**同時**當 subnet router 與 exit node；app connector 則與另外兩種角色互斥。這篇走一遍三種角色的設定、4via6 路由與 `kubectl get connector` 的狀態判讀。
 
-> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。範例以 k3s 叢集為對象。
+> 本文依 2026 年 12 月的 Tailscale 官方文件與 v1.104.7 原始碼整理，**未實際驗證**。CRD 欄位、狀態條件與 `kubectl get connector` 的輸出欄位以 v1.104.7 的 `cmd/k8s-operator/` 與 `k8s-operator/api.md` 核對。範例以 k3s 叢集為對象（寫作時最新穩定版 v1.37.2+k3s1，Kubernetes v1.37）。
 
 ## Connector：subnet router、exit node 與 app connector
 
@@ -30,7 +30,7 @@ spec:
       - "10.42.0.0/16"
 ```
 
-欄位 `subnetRouter.advertiseRoutes` 是 CIDR 清單。建立後到 [Machines](https://console.tailscale.com/admin/machines) 核准路由（或見下方用 `autoApprovers` 自動核准）。subnet router 的概念見 [Subnet Router](/features/subnet-router/)。
+欄位 `subnetRouter.advertiseRoutes` 是 CIDR 清單。k3s 預設的 Pod CIDR 是 `10.42.0.0/16`、Service CIDR 是 `10.43.0.0/16`，兩個都可以放進清單。建立後到 [Machines](https://console.tailscale.com/admin/machines) 核准路由，或在 ACL 用 `autoApprovers` 自動核准（見下方）。核准之後，Linux 用戶端還要開 `--accept-routes` 才會接受這條路由。subnet router 的概念見 [Subnet Router](/features/subnet-router/)。
 
 ### 當 exit node
 
@@ -51,16 +51,39 @@ exit node 的概念見 [Exit Node](/features/exit-node/)。
 
 ### 當 app connector
 
-`appConnector` 讓這台裝置扮演 app connector，提供固定的 egress IP 來連線外部 SaaS。它和 `subnetRouter`、`exitNode` **互斥**，且網域與權限要另外在 Admin console 手動設定：
+`appConnector` 讓這台裝置扮演 app connector，提供固定的 egress IP 來連線外部 SaaS。它和 `subnetRouter`、`exitNode` **互斥**（operator 的 validate 邏輯也這樣檢查，寫在一起會被拒絕）。官方只測試過「連線公開網際網路的 SaaS」這個用途；把 app connector 拿來暴露叢集內部服務不在支援範圍內。
 
-```yaml
-apiVersion: tailscale.com/v1alpha1
-kind: Connector
-metadata:
-  name: app-connector
-spec:
-  appConnector: {}
-```
+設定流程比另外兩種角色多幾步：
+
+1. **tag**：建議給 connector 一個專屬 tag（不指定就用 `tag:k8s`），並讓 operator 成為它的 owner（`[]` 是 `["autogroup:admin"]` 的簡寫，兩者等價，見[官方語法文件](https://tailscale.com/docs/reference/syntax/policy-file#tag-owners)）：
+
+   ```json
+   {
+     "tagOwners": {
+       "tag:k8s-operator": [],
+       "tag:github-connector": ["tag:k8s-operator"]
+     }
+   }
+   ```
+
+2. **Admin console**：到 [Apps](https://console.tailscale.com/admin/apps) 頁面設定要走 app connector 的網域，並更新 policy file 的路由規則（詳細步驟見官方 [Set up an app connector](https://tailscale.com/docs/features/app-connectors/how-to/setup) 與站內的 [App connectors](/features/app-connectors/)）。
+3. **Connector 資源**：網域設定好後建立資源。`appConnector: {}` 用空物件即可；也可以預先指定路由，省去動態解析的等待：
+
+   ```yaml
+   apiVersion: tailscale.com/v1alpha1
+   kind: Connector
+   metadata:
+     name: appc-github
+   spec:
+     appConnector:
+       routes:
+         - "140.82.114.4/32"
+   ```
+
+注意事項：
+
+- app connector 的 egress IP **無法自動取得**，要到 Admin console 的 [Machines](https://console.tailscale.com/admin/machines) 頁面查。
+- 如果你是為了「可預測的 egress IP 才能進 SaaS 的 allowlist」，要自己確保叢集的對外流量真的都從那個固定 IP 出去（例如叢集出口加一台 NAT）。
 
 Connector 節點預設帶 `tag:k8s`，可用 `spec.tags` 覆寫；`replicas` 大於 1 時要用 `hostnamePrefix`（不能用 `hostname`）。若想讓 subnet route 或 exit node 自動核准，在 ACL 加：
 
@@ -75,15 +98,66 @@ Connector 節點預設帶 `tag:k8s`，可用 `spec.tags` 覆寫；`replicas` 大
 }
 ```
 
+## 4via6：處理重疊網段
+
+兩個站點的 IPv4 網段重疊時（例如兩邊都用 `10.1.1.0/24`），路由會衝突。**4via6** 把 IPv4 網段編碼成一條 IPv6 路由來繞過這個問題。先用 Tailscale CLI 產生路由（`7` 是 site ID，代表某一邊的站點）：
+
+```bash
+tailscale debug via 7 10.1.1.0/24
+# 輸出：fd7a:115c:a1e0:b1a:0:7:a01:100/120
+```
+
+再把產生的路由放進 Connector 的 `advertiseRoutes`：
+
+```yaml
+apiVersion: tailscale.com/v1alpha1
+kind: Connector
+metadata:
+  name: ts-4via6-site7
+spec:
+  hostnamePrefix: ts-4via6-site7
+  subnetRouter:
+    advertiseRoutes:
+      - "fd7a:115c:a1e0:b1a:0:7:a01:100/120"
+```
+
+官方 Connector 文件把 4via6 列為支援的路由類型，v1.102.0 起的原始碼（`k8s-operator/apis/v1alpha1/types_connector.go` 的欄位註解）也明言 `advertiseRoutes` 接受 4via6 路由，本文以 v1.104.7 核對。4via6 的概念與限制見官方 [4via6 subnet routers](https://tailscale.com/docs/features/subnet-routers/4via6-subnets) 文件。
+
+## kubectl get connector 的狀態判讀
+
+`kubectl get connector` 的輸出欄位由 v1.104.7 的 CRD 定義：`SubnetRoutes`（實際廣告的路由）、`IsExitNode`、`IsAppConnector`、`Status` 與 `Age`。以上面 k3s 的例子，輸出大致是：
+
+```text
+NAME           SUBNETROUTES   ISEXITNODE   ISAPPCONNECTOR   STATUS            AGE
+ts-pod-cidrs   10.42.0.0/16   false        false            ConnectorCreated  1m
+```
+
+`Status` 欄位是 `ConnectorReady` condition 的 reason，常見值：
+
+- **`ConnectorCreating`**：operator 正在建立資源（節點、金鑰等）。
+- **`ConnectorCreated`**：建立完成、節點已加入 tailnet。
+- **`ConnectorCreationFailed`**：建立失敗，用 `kubectl describe connector <名稱>` 看 conditions 的 message。
+- **`ConnectorInvalid`**：spec 不合法（例如 app connector 同時設了 subnet router），message 會寫原因。
+
+也可以用 `kubectl wait --for condition=ConnectorReady=true Connector <名稱>` 等它就緒。要看更多細節，`kubectl get connector -o yaml` 的 `status` 還有 `tailnetIPs`（節點的 tailnet IP）、`hostname`（MagicDNS 名稱，多副本時是第一台的）與 `devices`（每個副本的資訊）。
+
 ## 常見問題
 
 - **subnet router 和 exit node 能並存嗎？** 可以放在同一個 Connector；但 subnet router 關掉 SNAT 時，官方建議不要把 exit node 放同一台節點。
-- **app connector 能和其他角色並存嗎？** 不能。`appConnector` 與 `subnetRouter`、`exitNode` 互斥。
+- **app connector 能和其他角色並存嗎？** 不能。`appConnector` 與 `subnetRouter`、`exitNode` 互斥，operator 的 validate 邏輯會拒絕。
 - **replicas 大於 1 時要注意什麼？** 必須用 `hostnamePrefix`，不能用 `hostname`。
+- **怎麼知道 Connector 建好了？** `kubectl get connector` 的 `Status` 欄位變 `ConnectorCreated`；或 `kubectl wait --for condition=ConnectorReady=true`。
+- **4via6 是什麼？** IPv4 網段重疊時，用 `tailscale debug via <site-id> <網段>` 把 IPv4 網段編碼成 IPv6 路由，放進 `advertiseRoutes` 廣告。
+- **app connector 的 egress IP 在哪裡查？** 官方不會自動顯示，到 Admin console 的 Machines 頁面查該節點的 IP。
 
 ## 參考資料
 
-- [Deploy exit nodes and subnet routers on Kubernetes（官方 KB）](https://tailscale.com/kb/1441/kubernetes-operator-connector)
-- [Connector（官方文件）](https://tailscale.com/docs/kubernetes-operator/connector)
+- [Host Tailscale resources in Kubernetes with Connector（官方文件）](https://tailscale.com/docs/kubernetes-operator/connector)
+- [Deploy exit nodes and subnet routers on Kubernetes（官方文件）](https://tailscale.com/docs/kubernetes-operator/connector/deploy-subnet-router)
+- [Deploy app connectors on Kubernetes（官方文件）](https://tailscale.com/docs/kubernetes-operator/connector/deploy-app-connector)
+- [4via6 subnet routers（官方文件）](https://tailscale.com/docs/features/subnet-routers/4via6-subnets)
+- [Set up an app connector（官方文件）](https://tailscale.com/docs/features/app-connectors/how-to/setup)
+- [Tailscale 原始碼 `cmd/k8s-operator/connector.go` 與 `k8s-operator/api.md`（v1.104.7）](https://github.com/tailscale/tailscale/tree/v1.104.7)
 - [Subnet Router](/features/subnet-router/)
 - [Exit Node](/features/exit-node/)
+- [App connectors](/features/app-connectors/)

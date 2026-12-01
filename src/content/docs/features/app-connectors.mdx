@@ -143,6 +143,8 @@ sudo tailscale set --advertise-connector
 
 tagged 裝置預設不會金鑰過期，適合這類常駐的伺服器角色。
 
+Kubernetes 叢集裡不用登進機器：Tailscale operator 的 Connector CRD 可以直接部署 app connector（v1.78 起），見〈[Kubernetes operator Connector](/platforms/kubernetes-operator/connector/)〉。
+
 ### 3. 在後台新增 app
 
 到 Admin console 的 [Apps](https://console.tailscale.com/admin/apps) 頁面，點 **Add an app**：
