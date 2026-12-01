@@ -67,7 +67,7 @@ trusted_clients:
 這份名單包含 `127.0.0.0/8` 與所有私有網段，所以：
 
 - **經過 Serve 的請求被當成可信，免登入**。只要能連到你的 Serve 網址的人，就等於拿到完整控制權。這在「只有你自己在 tailnet」時沒問題，但如果你把印表機分享給別人，或 tailnet 有其他成員，就要靠 grants 與下面的 `force_logins` 把關。
-- **直連 Tailscale IP（`100.x.y.z`）反而不在名單內**，會要求登入或 API key。`100.64.0.0/10` 不在上面那份名單裡。
+- **直連 Tailscale 的 IPv4（`100.x.y.z`）不在名單內**：`100.64.0.0/10` 不在上面那份名單裡，會要求登入或 API key。但 Tailscale 的 IPv6 位址（`fd7a:115c:a1e0::/48`，見 `net/tsaddr/tsaddr.go`）落在名單內的 `FC00::/7`，若後端有監聽 IPv6，走 IPv6 直連同樣會被當成可信。KIAUH 的 nginx 範本預設把 `listen [::]` 註解掉，所以預設只有 IPv4，但別把這當成保護。
 
 兩種都能運作，但要知道自己是哪一種。想要「連到的人還是得登入」，在 Moonraker 建好使用者之後設定：
 
@@ -123,19 +123,19 @@ tailnet 預設全開，所以還是要用 [grants](/admin/acl-grants/) 把 443 �
 
 ## 替代方案與不推薦的做法
 
-| 做法                                | 評價                                                               |
-| ----------------------------------- | ------------------------------------------------------------------ |
-| Tailscale Serve（本文）             | 推薦：只有 tailnet 能連，有 HTTPS，不用管路由器                    |
-| 直連 Tailscale IP（`http://100.x`） | 可用，WireGuard 本身加密；沒有 HTTPS，瀏覽器可能限制部分功能       |
-| Funnel                              | 不建議：介面會公開，且信任名單的行為見上，風險遠大於方便           |
-| 路由器連接埠轉發                    | 不建議：就是 OctoPrint 官方警告的「暴露在公網」                    |
-| 廠商雲端（如 Bambu 的雲端服務）     | 與本文無關，Bambu 等封閉機種無法在機器上裝 Tailscale，不在本文範圍 |
+| 做法                                | 評價                                                                                              |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Tailscale Serve（本文）             | 推薦：只有 tailnet 能連，有 HTTPS，不用管路由器                                                   |
+| 直連 Tailscale IP（`http://100.x`） | 可用，WireGuard 本身加密；沒有 HTTPS，瀏覽器可能限制部分功能；信任判斷見上（IPv6 可能被視為可信） |
+| Funnel                              | 不建議：介面會公開，且信任名單的行為見上，風險遠大於方便                                          |
+| 路由器連接埠轉發                    | 不建議：就是 OctoPrint 官方警告的「暴露在公網」                                                   |
+| 廠商雲端（如 Bambu 的雲端服務）     | 與本文無關，Bambu 等封閉機種無法在機器上裝 Tailscale，不在本文範圍                                |
 
 ## 常見問題
 
 - **Mainsail 和 Fluidd 可以同時用嗎？** 可以，兩者都只是連到同一個 Moonraker 的網頁前端；本文的做法對兩者相同，只要 Serve 指向提供網頁的入口。
-- **為什麼 Serve 之後免登入，直連 Tailscale IP 卻要登入？** 因為 Moonraker 依連線的來源位址判斷信任。Serve 轉進來的請求來自 `127.0.0.1`，在 KIAUH 範本的 `trusted_clients` 內；`100.x.y.z` 不在名單內。要統一行為，設定 `force_logins: True`。
-- **可以用 Funnel 讓朋友看直播畫面嗎？** 不建議，Funnel 會連整個控制介面一起公開。想讓朋友看，用 [node sharing](/admin/sharing/) 只分享那一台主機，或另外架一個只輸出鏡頭畫面的唯讀服務。
+- **為什麼 Serve 之後免登入，直連 Tailscale IP 卻可能要登入？** 因為 Moonraker 依連線的來源位址判斷信任。Serve 轉進來的請求來自 `127.0.0.1`，在 KIAUH 範本的 `trusted_clients` 內；IPv4 的 `100.x.y.z` 不在名單內，但 IPv6 的 `fd7a:…` 落在 `FC00::/7` 內。所以不要靠來源位址判斷，設定 `force_logins: True` 讓所有路徑都要登入；另外本文的 grants 只開 `tcp:443`，直連 80 埠本來就被擋。
+- **可以用 Funnel 讓朋友看直播畫面嗎？** 不建議，Funnel 會連整個控制介面一起公開。想讓朋友看，先設定 `force_logins: True`，再用 [node sharing](/admin/sharing/) 只分享那一台主機（被分享者經 Serve 進來時來源也是 `127.0.0.1`，不登入就是完整控制權），或另外架一個只輸出鏡頭畫面的唯讀服務。
 - **鏡頭畫面卡卡的怎麼辦？** 先用 `tailscale status` 確認是否直連，再降低 `crowsnest.conf` 的 `resolution` 與 `max_fps`；若走中繼，見 [直連與 DERP](/troubleshooting/direct-vs-derp/)。
 - **印表機主機重開機後 Serve 還在嗎？** 用 `--bg` 設定的 Serve 設定會保留，重開機後 tailscaled 啟動時自動還原；前景執行的才需要重跑。
 
