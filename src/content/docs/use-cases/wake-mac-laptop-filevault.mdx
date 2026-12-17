@@ -8,7 +8,7 @@ sidebar:
 
 家裡那台關機的 MacBook，出門後想臨時用，Wake-on-LAN 幫不上忙：筆電關機時網卡不聽 magic packet，開機後又先停在 FileVault 的解鎖畫面，Tailscale 還沒上線。能走通的做法是「智慧開關斷電再通電，靠 Apple Silicon 接電自動開機的行為把機器叫起來，再用 SSH 解鎖 FileVault，最後經由一台常開 Mac 的 subnet router 連回內網，用螢幕共享登入」。
 
-> 本文整理自 Cash Wu 於 2026 年 12 月 7 日發表的實測文章〈讓家裡關機的 MacBook Pro 可以從外面遠端開機〉（macOS 27、M2 MacBook Pro；文章未標示 Tailscale 版本），並對照 Apple 與 Tailscale 官方文件。本站尚未在實機上完整重跑，下方標註「作者實測」的地方是原作者的觀察，請在自己的機器上先驗證再依賴。
+> 本文整理自 Cash Wu 於 2026 年 12 月 7 日發表的實測文章〈讓家裡關機的 MacBook Pro 可以從外面遠端開機〉（macOS 27、M2 MacBook Pro；文章未標示 Tailscale 版本），並對照 2026 年 12 月的 Apple 與 Tailscale 官方文件，Tailscale 以 v1.104 為準（本站未逐版實測）。本站尚未在實機上完整重跑，下方標註「作者實測」的地方是原作者的觀察，請在自己的機器上先驗證再依賴。
 
 這個情境和站內〈[Wake-on-LAN 與 Tailscale](/use-cases/wake-on-lan/)〉剛好互補：WoL 處理的是有線網卡的桌機與 NAS，本文處理的是「關機、Wi-Fi、開了 FileVault 的筆電」，兩者的限制完全不同。
 
@@ -78,7 +78,7 @@ ioreg -r -k AppleClamshellState -d 1 | grep AppleClamshellState
 
 開了 FileVault 的 Mac 開機後，會先停在 preboot 的解鎖畫面，此時 macOS 還沒載入，螢幕共享當然也沒有。依 Apple 的 Platform Security 文件，Apple Silicon 的 Mac 在 macOS 26 以後，只要開啟「遠端登入」且有網路，重新開機後可以透過 SSH 解鎖 FileVault。
 
-網路條件（解鎖前系統還沒載入，所以限制很多）：
+網路條件（解鎖前系統還沒載入，所以限制很多；以下 Wi-Fi 與有線的細節是作者的整理，Apple 文件另寫明解鎖前的網路不能經過 VPN、網路中繼或 802.1X 驗證，請以 Apple 的〈FileVault network requirements〉為準）：
 
 - **Wi-Fi**：要是之前連過、加密方式為開放或 WPA2-PSK 的網路。需要帳號登入的公司 Wi-Fi 無法解鎖。
 - **有線**：不能需要 802.1X 驗證。
@@ -161,15 +161,21 @@ nc -z -G 3 192.168.1.50 5900
 ```sh
 pmset -g | grep autorestart     # autorestart 1：復電後自動開機
 fdesetup status                 # FileVault is Off.
-systemextensionsctl list        # Tailscale 的 network extension 應為 activated enabled
+systemextensionsctl list        # 僅限 Standalone 版：Tailscale 的 network extension 應為 activated enabled
 ```
 
-再到「系統設定 → 使用者與群組」設定自動登入。FileVault 沒關的話無法設自動登入，所以這台中繼機只能在「關 FileVault、開自動登入」之間取捨：
+`systemextensionsctl list` 只會列出 Standalone 版的 system extension；Mac App Store 版或 Homebrew 的 `tailscaled` 不會出現在這裡，沒看到不代表沒裝好，版本差異見〈[macOS 上安裝 Tailscale 的三種方法](/platforms/macos-install/)〉。
 
-- **Mac mini**：固定放在家裡，換來停電後不用人處理。
+再到「系統設定 → 使用者與群組」設定自動登入。FileVault 沒關的話無法設自動登入，所以這台中繼機得在「開 FileVault」與「關 FileVault 換自動登入」之間取捨：
+
+- **Mac mini**：固定放在家裡，關掉 FileVault 換來停電後不用人處理。
 - **MBP**：筆電可能被帶出門或遺失，所以保留 FileVault，改用 SSH 解鎖。
 
-「沒人登入時 Tailscale 會不會上線」作者沒有測，靠自動登入迴避。站內〈[把 Mac mini 變成 24/7 常開的 agent 主機](/ai/always-on-agent-host/)〉有常開 Mac 的其他設定（pmset 不休眠、Remote Login 等），可以對照。
+**Tailscale 在登入前能不能上線，是這條流程的必要條件，不是小細節。** Standalone 版與 Mac App Store 版都不能在使用者登入前執行（見〈[macOS 上安裝 Tailscale 的三種方法](/platforms/macos-install/)〉），所以停電重開後，Mac mini 必須自動登入，subnet router 才會回來。作者用的是 Standalone 版加自動登入，沒有另外測沒人登入的情況。
+
+如果不想開自動登入，可以改用開源的 `tailscaled`（Homebrew）版，它能以 LaunchDaemon 在登入前啟動；但 Mac mini 的 FileVault 仍要關掉，停電重開才能通過 preboot 啟動系統服務。
+
+另外，沒有打 tag 的裝置，金鑰預設 180 天到期，**subnet router 的金鑰到期後，經它轉送的路由會全部失效**。這台中繼機請在 Admin console 的 Machines 頁面關閉 key expiry，或改用 tag 身分（見〈[Subnet Router](/features/subnet-router/)〉與〈[Tags 與 auth key](/admin/tags-auth-keys/)〉）。站內〈[把 Mac mini 變成 24/7 常開的 agent 主機](/ai/always-on-agent-host/)〉有常開 Mac 的其他設定（pmset 不休眠、Remote Login 等），可以對照。
 
 ## 日常使用流程
 
@@ -199,6 +205,9 @@ systemextensionsctl list        # Tailscale 的 network extension 應為 activat
 ## 參考資料
 
 - [讓家裡關機的 MacBook Pro 可以從外面遠端開機（Cash Wu Geek，2026-12-07）](https://blog.cashwu.com/blog/2026/macbook-pro-remote-power-on)
+- [Prevent a Mac laptop from turning on when opening its lid or connecting to power（Apple 支援，`BootPreference`）](https://support.apple.com/120622)
+- [Managing FileVault in macOS（Apple Platform Security，macOS 26 以後 SSH 解鎖）](https://support.apple.com/guide/security/sec8447f5049/web)
+- [Intro to FileVault（Apple Platform Deployment，內有 FileVault network requirements）](https://support.apple.com/guide/deployment/dep82064ec40/web)
 - [Subnet routers（官方文件）](https://tailscale.com/kb/1019/subnets)
 - [Route injection（官方文件）](https://tailscale.com/docs/reference/route-injection)
 - [Wake-on-LAN 與 Tailscale](/use-cases/wake-on-lan/)
