@@ -24,6 +24,8 @@ sidebar:
 
 流程是：在「家庭」App 打開智慧開關 → MBP 開機並停在 FileVault 解鎖畫面 → 從外面 SSH 解鎖 → 螢幕共享登入 → MBP 的 Tailscale 上線。
 
+**智慧開關的遠端控制要有前提。** 用 Apple「家庭」App 在外面控制 HomeKit 插座，通常需要家裡有設定好的 HomePod 或 Apple TV 當 home hub；Mac mini 不能取代它。沒有 home hub 的話，改用有自家雲端 App 的智慧插座（或其他可遠端控制的電源裝置）。人在外面才發現控制不到電源，整套流程就卡在第一步，所以離家前先在行動網路下測一次開關。
+
 為什麼一定要 subnet router：解鎖與登入這兩步，MBP 的 Tailscale 都還沒啟動（作者實測：要等帳號登入後才連上），MBP 只有內網 IP，沒有 Tailscale IP。所以外面的裝置只能靠一台常開的 Mac 把內網「接」出來。
 
 ## 第一關：讓筆電通電就開機
@@ -188,7 +190,7 @@ systemextensionsctl list        # Tailscale 的 network extension 應為 activat
 ## 常見問題
 
 - **Tailscale 能直接遠端開機嗎？** 不能。Tailscale 本身無法喚醒關機的裝置（見〈[Wake-on-LAN 與 Tailscale](/use-cases/wake-on-lan/)〉）。本文是靠智慧開關斷電再通電，由 Apple Silicon 筆電接電開機的預設行為叫醒機器，Tailscale 只負責接回內網。
-- **一定要智慧開關嗎？** 不一定，重點是能在遠端讓電源斷開再接上，且機器在斷電前是關機狀態。智慧插座、可遠端控制的 PDU 都能達成同樣效果。
+- **一定要智慧開關嗎？** 不一定，重點是能在遠端讓電源斷開再接上，且機器在斷電前是關機狀態。智慧插座、可遠端控制的 PDU 都能達成同樣效果。但遠端控制本身要有條件：HomeKit 插座通常需要 home hub（HomePod 或 Apple TV），其他品牌則要確認有雲端遠端控制功能。
 - **睡眠中的筆電可以這樣叫醒嗎？** 不行。睡眠中斷電再通電只會充電。睡眠狀態要靠「網路存取時喚醒」之類的睡眠喚醒機制，那是另一個問題，與本文的關機開機無關。
 - **FileVault 一定要關嗎？** 不用。本文的重點就是保留 FileVault，在開機後用 SSH 解鎖；這需要 macOS 26 以上的 Apple Silicon Mac，並符合 Wi-Fi 或有線的網路條件。
 - **公司或學校的 Wi-Fi 能解鎖嗎？** 不能。解鎖時系統還沒載入，只支援之前連過、開放或 WPA2-PSK 的 Wi-Fi，以及不需要 802.1X 的有線網路。
