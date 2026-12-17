@@ -1,0 +1,217 @@
+---
+title: 遠端開機家裡的 Mac 筆電：智慧開關、FileVault SSH 解鎖與 subnet router
+description: 讓關機的 Apple Silicon MacBook 從外面開機：智慧開關通電、開蓋角度、SSH 解鎖 FileVault，再靠 Mac mini 當 subnet router 連回內網並用螢幕共享登入。
+sidebar:
+  order: 0.65
+  label: 遠端開機 FileVault Mac 筆電
+---
+
+家裡那台關機的 MacBook，出門後想臨時用，Wake-on-LAN 幫不上忙：筆電關機時網卡不聽 magic packet，開機後又先停在 FileVault 的解鎖畫面，Tailscale 還沒上線。能走通的做法是「智慧開關斷電再通電，靠 Apple Silicon 接電自動開機的行為把機器叫起來，再用 SSH 解鎖 FileVault，最後經由一台常開 Mac 的 subnet router 連回內網，用螢幕共享登入」。
+
+> 本文整理自 Cash Wu 於 2026 年 12 月 7 日發表的實測文章〈讓家裡關機的 MacBook Pro 可以從外面遠端開機〉（macOS 27、M2 MacBook Pro；文章未標示 Tailscale 版本），並對照 2026 年 12 月的 Apple 與 Tailscale 官方文件，Tailscale 以 v1.104 為準（本站未逐版實測）。本站尚未在實機上完整重跑，下方標註「作者實測」的地方是原作者的觀察，請在自己的機器上先驗證再依賴。
+
+這個情境和站內〈[Wake-on-LAN 與 Tailscale](/use-cases/wake-on-lan/)〉剛好互補：WoL 處理的是有線網卡的桌機與 NAS，本文處理的是「關機、Wi-Fi、開了 FileVault 的筆電」，兩者的限制完全不同。
+
+## 整體架構
+
+三台 Mac 都在同一個 tailnet：
+
+| 角色         | 裝置                      | 重點                                                                             |
+| ------------ | ------------------------- | -------------------------------------------------------------------------------- |
+| 被叫醒的機器 | MacBook Pro（下稱 MBP）   | 平常關機，電源接在智慧開關；開 FileVault；內網 IP 固定（例：`192.168.1.50`）     |
+| 常開的中繼   | Mac mini                  | 24/7 開著，當 [subnet router](/features/subnet-router/) 把家裡網段分享給 tailnet |
+| 出門帶的裝置 | MacBook Air（或任何筆電） | 出門後經 Tailscale 連到 MBP 的內網 IP                                            |
+
+流程是：在「家庭」App 打開智慧開關 → MBP 開機並停在 FileVault 解鎖畫面 → 從外面 SSH 解鎖 → 螢幕共享登入 → MBP 的 Tailscale 上線。
+
+**智慧開關的遠端控制要有前提。** 用 Apple「家庭」App 在外面控制 HomeKit 插座，通常需要家裡有設定好的 HomePod 或 Apple TV 當 home hub；Mac mini 不能取代它。沒有 home hub 的話，改用有自家雲端 App 的智慧插座（或其他可遠端控制的電源裝置）。人在外面才發現控制不到電源，整套流程就卡在第一步，所以離家前先在行動網路下測一次開關。
+
+為什麼一定要 subnet router：解鎖與登入這兩步，MBP 的 Tailscale 都還沒啟動（作者實測：要等帳號登入後才連上），MBP 只有內網 IP，沒有 Tailscale IP。所以外面的裝置只能靠一台常開的 Mac 把內網「接」出來。
+
+## 第一關：讓筆電通電就開機
+
+桌機的 `pmset autorestart` 能設定停電後自動開機，但筆電的 `pmset -g cap` 能力清單沒有這一項（作者在 M2 MBP 上實測）。筆電能用的是 Apple Silicon 另一個預設行為：
+
+- **打開蓋子，或接上電源時，會自動開機**，這是預設值。
+- macOS Sequoia 15 起，可以用 `BootPreference` 這個 nvram 變數關掉：
+
+| 指令                            | 效果                     |
+| ------------------------------- | ------------------------ |
+| `sudo nvram BootPreference=%00` | 開蓋和接電都不會自動開機 |
+| `sudo nvram BootPreference=%01` | 只有開蓋不會自動開機     |
+| `sudo nvram BootPreference=%02` | 只有接電不會自動開機     |
+| `sudo nvram -d BootPreference`  | 刪除設定，恢復預設       |
+
+我們要的是接電會開機，所以只需要確認自己沒改過這個值：
+
+```sh
+nvram BootPreference
+# nvram: Error getting variable - 'BootPreference': (iokit/common) data was not found
+```
+
+找不到變數就是預設值，接電會開機。
+
+三個容易踩的地方：
+
+1. **必須是真的關機**。睡眠中的 MBP 斷電後再通電，只會開始充電，不會開機（電池讓它一直睡著）。離家前要確認是「關機」而不是「睡眠」。
+2. **「網路存取時喚醒」沒用**。「系統設定 → 電池 → 選項」裡的這個選項只能叫醒睡眠中的 Mac，關機狀態下無效。
+3. **斷電要夠久**。充電器內的電容可能還能撐幾秒，作者測試時固定斷電 30 秒再通電。
+
+## 第二關：蓋子要開到系統判定為「開蓋」
+
+闔著蓋子時，即使通電也不會開機；只留一條小縫也不行，縫要大到系統判定為開蓋。Apple 沒有公開這個角度門檻，只能自己量。
+
+在 MBP 登入的狀態下，一邊慢慢闔蓋，一邊跑：
+
+```sh
+ioreg -r -k AppleClamshellState -d 1 | grep AppleClamshellState
+```
+
+輸出 `"AppleClamshellState" = Yes` 代表闔上，`No` 代表打開。找出從 `No` 變 `Yes` 的位置，實際擺放時再多開一點留餘裕。
+
+測試時要注意：
+
+- **先擺好角度，再關機**。開蓋本身就會觸發開機，關機後才調整蓋子，會把「開蓋開機」誤認成「接電開機」。
+- **ping 沒回應不等於沒開機**。防火牆的隱形模式不回 ping，開機初期 Wi-Fi 也可能還沒連上。改成持續嘗試 SSH 比較準。
+
+## 第三關：用 SSH 解鎖 FileVault
+
+開了 FileVault 的 Mac 開機後，會先停在 preboot 的解鎖畫面，此時 macOS 還沒載入，螢幕共享當然也沒有。依 Apple 的 Platform Security 文件，Apple Silicon 的 Mac 在 macOS 26 以後，只要開啟「遠端登入」且有網路，重新開機後可以透過 SSH 解鎖 FileVault。
+
+網路條件（解鎖前系統還沒載入，所以限制很多；以下 Wi-Fi 與有線的細節是作者的整理，Apple 文件另寫明解鎖前的網路不能經過 VPN、網路中繼或 802.1X 驗證，請以 Apple 的〈FileVault network requirements〉為準）：
+
+- **Wi-Fi**：要是之前連過、加密方式為開放或 WPA2-PSK 的網路。需要帳號登入的公司 Wi-Fi 無法解鎖。
+- **有線**：不能需要 802.1X 驗證。
+
+在 MBP 的「系統設定 → 一般 → 共享」先開兩項：
+
+- **遠端登入**：解鎖畫面時用 SSH 解鎖 FileVault。
+- **螢幕共享**：解鎖並登入後，用來操作畫面。
+
+解鎖與登入的指令：
+
+```sh
+# 輸入有權限解鎖 FileVault 的帳號密碼
+ssh <帳號>@192.168.1.50
+
+# 解鎖後 macOS 會繼續開機，再用螢幕共享登入
+open vnc://192.168.1.50
+```
+
+## 第四關：從外面連到內網（subnet router）
+
+在 Mac mini 上宣告要分享的網段。Standalone 版若沒有另外安裝 `tailscale` 指令，可以直接用 App 內的執行檔（站內〈[macOS 三種版本怎麼選](/platforms/macos-install/)〉有版本差異）：
+
+```sh
+/Applications/Tailscale.app/Contents/MacOS/Tailscale set --advertise-routes=192.168.1.0/24
+```
+
+接著：
+
+1. 到 Admin console 的 Machines 頁面，找到 Mac mini，開啟 **Edit route settings**，勾選 `192.168.1.0/24` 並儲存。
+2. 出門帶的筆電要接受路由：
+
+   ```sh
+   /Applications/Tailscale.app/Contents/MacOS/Tailscale set --accept-routes
+   ```
+
+作者引用官方文件指出 macOS 會自動接受 subnet route，宣告路由時也會自動開 IP forwarding；他實測自己的 Air 這項原本是關的，打開後才走得通。若你的 Air 已經正常就不用動。
+
+**替代做法：SSH 跳板。** 只想解鎖的話，可以不開 subnet router，改用 `ssh -J <使用者>@<Mac mini 的 Tailscale IP> <帳號>@192.168.1.50`。但螢幕共享也要繞一層，得另外設 SSH tunnel 轉送 5900 埠，比 subnet router 麻煩。
+
+### 最小權限 policy 下，路由核准之外還要有 grant
+
+作者把預設的全開規則改成最小權限的 grants 後，Admin console 已經核准路由，筆電卻還是連不到 `192.168.1.50`：`tailscale status --json` 看 Mac mini 這個 peer，`AllowedIPs` 只有它自己的 Tailscale IP，`PrimaryRoutes` 是空的，路由表也沒有 `192.168.1.0/24`。
+
+補上一條只開 SSH 與螢幕共享的 grant 後，路由才出現：
+
+```json
+{
+  "grants": [
+    {
+      "src": ["100.101.102.55"],
+      "dst": ["192.168.1.50"],
+      "ip": ["tcp:22", "tcp:5900"]
+    }
+  ]
+}
+```
+
+`src` 請換成你出門那台筆電的 Tailscale IP（或用 tag／user 取代）。`dst` 可以直接寫 subnet router 後面的內網 IP 或 CIDR。語法見〈[ACL / Grants 入門](/admin/acl-grants/)〉。
+
+這裡有個需要留意的出入：[官方 route injection 文件](https://tailscale.com/docs/reference/route-injection)的說法是 grant 只管封包能否通過，路由是否下發取決於 subnet router 的宣告與後台核准。作者實際看到的則是補 grant 前路由不見、補後才出現。機制本身他也沒有定論，結論是「在最小權限的 policy 下，路由核准和 grant 兩者都要有」。我們沒有重現這個現象，**遇到時先檢查 grant，不要只看路由有沒有核准**；仍在用預設全開規則的話則不會遇到。
+
+### 用手機熱點驗證
+
+在家裡測不準，因為筆電本來就在 `192.168.1.0/24` 裡，不經過 Tailscale 也連得到。改連 iPhone 熱點（筆電會拿到 `172.20.10.x`），再確認兩件事：
+
+```sh
+# 介面要是 utun 開頭，代表走 Tailscale
+route -n get 192.168.1.50
+
+# macOS 的 nc，-G 是連線逾時秒數
+nc -z -G 3 192.168.1.50 22
+nc -z -G 3 192.168.1.50 5900
+```
+
+## 第五關：Mac mini 停電後要自己回來
+
+整套流程靠 Mac mini 當中繼，它停電後沒回來，人在外面就什麼都做不了。要逐項確認：
+
+```sh
+pmset -g | grep autorestart     # autorestart 1：復電後自動開機
+fdesetup status                 # FileVault is Off.
+systemextensionsctl list        # 僅限 Standalone 版：Tailscale 的 network extension 應為 activated enabled
+```
+
+`systemextensionsctl list` 只會列出 Standalone 版的 system extension；Mac App Store 版或 Homebrew 的 `tailscaled` 不會出現在這裡，沒看到不代表沒裝好，版本差異見〈[macOS 上安裝 Tailscale 的三種方法](/platforms/macos-install/)〉。
+
+再到「系統設定 → 使用者與群組」設定自動登入。FileVault 沒關的話無法設自動登入，所以這台中繼機得在「開 FileVault」與「關 FileVault 換自動登入」之間取捨：
+
+- **Mac mini**：固定放在家裡，關掉 FileVault 換來停電後不用人處理。
+- **MBP**：筆電可能被帶出門或遺失，所以保留 FileVault，改用 SSH 解鎖。
+
+**Tailscale 在登入前能不能上線，是這條流程的必要條件，不是小細節。** Standalone 版與 Mac App Store 版都不能在使用者登入前執行（見〈[macOS 上安裝 Tailscale 的三種方法](/platforms/macos-install/)〉），所以停電重開後，Mac mini 必須自動登入，subnet router 才會回來。作者用的是 Standalone 版加自動登入，沒有另外測沒人登入的情況。
+
+如果不想開自動登入，可以改用開源的 `tailscaled`（Homebrew）版，它能以 LaunchDaemon 在登入前啟動；但 Mac mini 的 FileVault 仍要關掉，停電重開才能通過 preboot 啟動系統服務。
+
+另外，沒有打 tag 的裝置，金鑰預設 180 天到期，**subnet router 的金鑰到期後，經它轉送的路由會全部失效**。這台中繼機請在 Admin console 的 Machines 頁面關閉 key expiry，或改用 tag 身分（見〈[Subnet Router](/features/subnet-router/)〉與〈[Tags 與 auth key](/admin/tags-auth-keys/)〉）。站內〈[把 Mac mini 變成 24/7 常開的 agent 主機](/ai/always-on-agent-host/)〉有常開 Mac 的其他設定（pmset 不休眠、Remote Login 等），可以對照。
+
+## 日常使用流程
+
+1. 在「家庭」App 打開 MBP 的智慧開關。
+2. MBP 開機，停在 FileVault 解鎖畫面。
+3. 在外面的筆電執行 `ssh <帳號>@192.168.1.50`，輸入密碼解鎖。
+4. 用螢幕共享連 `192.168.1.50`，登入帳號。
+5. 登入後 MBP 的 Tailscale 上線，之後可改連它的 Tailscale IP（policy 要另外有對應的 grant）。
+6. 用完把 MBP **關機**，再關智慧開關，回到平常的狀態。
+
+## 注意事項
+
+- **MBP 的內網 IP 要固定**。流程與 grant 都綁在這個 IP 上。把 Wi-Fi 的「私人 Wi-Fi 位址」設成「固定」或「關閉」，讓 MAC 位址不會變，再到路由器做 DHCP 保留。
+- **家裡網段別用 `192.168.1.0/24`**。咖啡廳或飯店的 Wi-Fi 常也用這個網段，筆電會分不清 `192.168.1.50` 在哪一邊。家裡路由器換成較少見的網段，subnet router 才不會衝突。
+- **離家前確認兩件事**：MBP 是真的關機，而且蓋子角度是量過的「開蓋」角度。任何一項沒做到，在外面就叫不起來。
+- **別拿這個流程處理不能出錯的事**：這條鏈上有智慧開關、Wi-Fi、Mac mini、Admin console 路由與 grant，任何一環失效都會卡住。重要檔案另外備份，並先在家裡完整演練過。
+
+## 常見問題
+
+- **Tailscale 能直接遠端開機嗎？** 不能。Tailscale 本身無法喚醒關機的裝置（見〈[Wake-on-LAN 與 Tailscale](/use-cases/wake-on-lan/)〉）。本文是靠智慧開關斷電再通電，由 Apple Silicon 筆電接電開機的預設行為叫醒機器，Tailscale 只負責接回內網。
+- **一定要智慧開關嗎？** 不一定，重點是能在遠端讓電源斷開再接上，且機器在斷電前是關機狀態。智慧插座、可遠端控制的 PDU 都能達成同樣效果。但遠端控制本身要有條件：HomeKit 插座通常需要 home hub（HomePod 或 Apple TV），其他品牌則要確認有雲端遠端控制功能。
+- **睡眠中的筆電可以這樣叫醒嗎？** 不行。睡眠中斷電再通電只會充電。睡眠狀態要靠「網路存取時喚醒」之類的睡眠喚醒機制，那是另一個問題，與本文的關機開機無關。
+- **FileVault 一定要關嗎？** 不用。本文的重點就是保留 FileVault，在開機後用 SSH 解鎖；這需要 macOS 26 以上的 Apple Silicon Mac，並符合 Wi-Fi 或有線的網路條件。
+- **公司或學校的 Wi-Fi 能解鎖嗎？** 不能。解鎖時系統還沒載入，只支援之前連過、開放或 WPA2-PSK 的 Wi-Fi，以及不需要 802.1X 的有線網路。
+- **解鎖後為什麼還要螢幕共享？** SSH 解鎖只是讓磁碟可讀、系統繼續開機；要進入使用者的桌面，還是得登入帳號，所以用螢幕共享連內網 IP 完成登入。
+
+## 參考資料
+
+- [讓家裡關機的 MacBook Pro 可以從外面遠端開機（Cash Wu Geek，2026-12-07）](https://blog.cashwu.com/blog/2026/macbook-pro-remote-power-on)
+- [Prevent a Mac laptop from turning on when opening its lid or connecting to power（Apple 支援，`BootPreference`）](https://support.apple.com/120622)
+- [Managing FileVault in macOS（Apple Platform Security，macOS 26 以後 SSH 解鎖）](https://support.apple.com/guide/security/sec8447f5049/web)
+- [Intro to FileVault（Apple Platform Deployment，內有 FileVault network requirements）](https://support.apple.com/guide/deployment/dep82064ec40/web)
+- [Subnet routers（官方文件）](https://tailscale.com/kb/1019/subnets)
+- [Route injection（官方文件）](https://tailscale.com/docs/reference/route-injection)
+- [Wake-on-LAN 與 Tailscale](/use-cases/wake-on-lan/)
+- [Subnet Router](/features/subnet-router/)
+- [macOS 三種版本怎麼選](/platforms/macos-install/)
+- [ACL / Grants 入門：限制誰能連到哪裡](/admin/acl-grants/)
+- [把 Mac mini 變成 24/7 常開的 agent 主機](/ai/always-on-agent-host/)
