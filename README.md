@@ -27,7 +27,7 @@
 
 ## 本機開發
 
-需要 [Bun](https://bun.sh)（版本見 `package.json` 的 `packageManager`）與 Node.js 22。
+需要 [Bun](https://bun.sh)（版本見 `package.json` 的 `packageManager`）與 Node.js 24。
 
 ```sh
 bun install

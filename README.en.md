@@ -25,7 +25,7 @@ Entry point for AI agents: [`/llms.txt`](https://tailscale.tw/llms.txt). Every p
 
 ## Local development
 
-You need [Bun](https://bun.sh) (see `packageManager` in `package.json` for the version) and Node.js 22.
+You need [Bun](https://bun.sh) (see `packageManager` in `package.json` for the version) and Node.js 24.
 
 ```sh
 bun install
