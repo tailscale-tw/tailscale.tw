@@ -29,7 +29,7 @@ AI agent 向けの入口は [`/llms.txt`](https://tailscale.tw/llms.txt) です�
 
 ## ローカルでの開発
 
-[Bun](https://bun.sh)（バージョンは `package.json` の `packageManager` を参照）と Node.js 22 が必要です。
+[Bun](https://bun.sh)（バージョンは `package.json` の `packageManager` を参照）と Node.js 24 が必要です。
 
 ```sh
 bun install
